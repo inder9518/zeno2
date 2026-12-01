@@ -1,0 +1,21 @@
+name = "zeno-gallery-site2"
+main = "worker/worker.ts"
+compatibility_date = "2026-03-01"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*", "/sw.js"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "zeno-db"
+database_id = "bc4bd6d2-7baf-4307-8dfb-62d80820deed"
+
+[[r2_buckets]]
+binding = "R2_BUCKET"
+bucket_name = "gallery-photos"
+
+[vars]
+SITE_PREFIX = "site2"

@@ -1,0 +1,18 @@
+<svg width="512" height="512" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="zenoFrameGrad" x1="4" y1="4" x2="44" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5E43D6" />
+      <stop offset="100%" stop-color="#1C0A66" />
+    </linearGradient>
+    <linearGradient id="zenoRibbonGrad" x1="12" y1="12" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#EAE4FF" />
+      <stop offset="100%" stop-color="#FFFFFF" />
+    </linearGradient>
+  </defs>
+  <rect width="48" height="48" rx="14" fill="url(#zenoFrameGrad)" />
+  <rect x="4" y="4" width="40" height="40" rx="11" stroke="#EAE4FF" stroke-opacity="0.32" stroke-width="1.2" />
+  <path d="M10 34L19.5 22.5L26 29.5L31.5 24L38 34H10Z" fill="#E7E2F7" fill-opacity="0.24" />
+  <path d="M13.5 14.5H34.5L14.5 33.5H34.5" stroke="url(#zenoRibbonGrad)" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="14.5" cy="23.5" r="2.5" fill="#FFE0EC" />
+  <circle cx="33.5" cy="24.5" r="2.2" fill="#CABEFF" />
+</svg>
