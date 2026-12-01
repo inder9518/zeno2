@@ -486,9 +486,7 @@ export class VaultAdminView extends LitElement {
     const draftAbout = this.aboutDraft ?? this.about;
     const siteName = this.siteNameDraft || this.settings.libraryName;
     const publicShareBase =
-      this.publicUrlDraft ||
-      this.settings.publicGalleryUrl ||
-      getPublicGalleryBaseUrl();
+      this.publicUrlDraft || this.settings.publicGalleryUrl || '';
     const totalCounts =
       this.countsReport?.totalCount ??
       this.items.reduce((s, it) => s + (it.realPhotoCount ?? it.photos?.length ?? 0), 0);
@@ -1026,7 +1024,7 @@ export class VaultAdminView extends LitElement {
                   />
                   <input
                     class="neu-input"
-                    placeholder="Public Share Base URL (https://zenogallery.in)"
+                    placeholder="Custom Share Domain URL (optional, defaults to this site)"
                     .value=${publicShareBase}
                     @input=${(e: Event) =>
                       (this.publicUrlDraft = (e.target as HTMLInputElement).value)}
@@ -1129,7 +1127,9 @@ export class VaultAdminView extends LitElement {
                             settings: {
                               ...this.settings,
                               libraryName: siteName,
-                              publicGalleryUrl: getPublicGalleryBaseUrl(publicShareBase),
+                              publicGalleryUrl: publicShareBase.trim()
+                                ? getPublicGalleryBaseUrl(publicShareBase)
+                                : '',
                               logoKey: this.logoKeyDraft || this.settings.logoKey,
                               logoUrl: this.logoUrlDraft || this.settings.logoUrl,
                             },

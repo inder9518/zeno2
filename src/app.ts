@@ -579,13 +579,8 @@ export class VaultApp extends LitElement {
     }
     if (hash.startsWith('share-')) {
       const slug = decodeURIComponent(hash.slice('share-'.length));
-      const matchedItem = this.items.find((i) => i.id === slug);
-      if (matchedItem) {
-        return { screen: 'item-detail', itemId: matchedItem.id };
-      }
-      const matchedLg = this.linkGalleries.find((g) => g.slug === slug || g.id === slug);
-      if (matchedLg?.eventIds[0]) {
-        return { screen: 'item-detail', itemId: matchedLg.eventIds[0] };
+      if (slug) {
+        return { screen: 'link-gallery', slug };
       }
     }
 
@@ -752,7 +747,9 @@ export class VaultApp extends LitElement {
       case 'album-detail':
         return buildShareUrl({ album: route.albumId });
       case 'public-album':
-        return buildShareUrl({ album: route.albumId });
+        return `${buildShareUrl()}#album-${encodeURIComponent(route.albumId)}`;
+      case 'link-gallery':
+        return `${buildShareUrl()}#share-${encodeURIComponent(route.slug)}`;
       case 'admin':
         return `${buildShareUrl()}#admin`;
       case 'multi-album-detail':
@@ -838,6 +835,12 @@ export class VaultApp extends LitElement {
         const targetId = (this.route as { albumId: string }).albumId;
         const alb = findCanonicalAlbum(this.albums, targetId);
         return alb?.name ?? 'Album';
+      }
+      case 'link-gallery': {
+        const slug = (this.route as { slug: string }).slug;
+        const lg = this.linkGalleries.find((g) => g.slug === slug || g.id === slug);
+        const ev = this.items.find((i) => i.id === slug);
+        return lg?.name ?? ev?.title ?? 'Shared Gallery';
       }
       case 'admin':
         return 'Admin Studio';
@@ -1835,13 +1838,16 @@ export class VaultApp extends LitElement {
           ></vault-saved-view>
         `;
       case 'public-album':
+      case 'link-gallery':
         return html`
           <vault-public-album-view
             ?desktop=${this.desktopMode}
             .albums=${this.albums}
             .events=${this.items}
+            .linkGalleries=${this.linkGalleries}
             .about=${this.about}
-            .albumId=${r.albumId}
+            .albumId=${r.screen === 'public-album' ? r.albumId : ''}
+            .shareSlug=${r.screen === 'link-gallery' ? r.slug : ''}
             .publicGalleryUrl=${this.settings.publicGalleryUrl || ''}
             .loadingEventId=${this.loadingEventId}
             @request-load-event-photos=${(e: CustomEvent<{ eventId: string }>) =>

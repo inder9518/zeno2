@@ -160,7 +160,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   libraryName: 'Zeno Gallery',
   logoKey: '',
   logoUrl: '',
-  publicGalleryUrl: 'https://zenogallery.in',
+  publicGalleryUrl: '',
 };
 
 export interface EventPhotoCountSummary {
@@ -187,6 +187,7 @@ export type Route =
   | { screen: 'albums' }
   | { screen: 'album-detail'; albumId: string }
   | { screen: 'public-album'; albumId: string }
+  | { screen: 'link-gallery'; slug: string }
   | { screen: 'admin' }
   | { screen: 'multi-albums' }
   | { screen: 'multi-album-detail'; multiAlbumId: string }

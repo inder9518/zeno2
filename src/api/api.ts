@@ -32,26 +32,24 @@ import { generateFastThumbnail, optimizeCoverImage } from '../utils/image.ts';
 
 export const SITE2_LS_PREFIX = 'site2_';
 export const SITE2_BROADCAST_CHANNEL = 'site2_zeno_sync_channel';
-const DEFAULT_PUBLIC_GALLERY_URL = 'https://zenogallery.in';
 let cachedPublicGalleryUrl = '';
 
 export function setPublicGallerySettingsUrl(customUrl?: string): void {
   cachedPublicGalleryUrl = (customUrl ?? '').trim();
 }
 
-function isDisallowedShareHost(candidate: string): boolean {
+function isLegacyExternalHost(candidate: string): boolean {
   try {
     const u = new URL(candidate);
-    return u.hostname.toLowerCase().endsWith('.workers.dev');
+    return u.hostname.toLowerCase() === 'zenogallery.in' || u.hostname.toLowerCase() === 'www.zenogallery.in';
   } catch {
     return true;
   }
 }
 
 /**
- * Resolves the public share base URL:
- * Priority: customUrl -> siteSettings.publicGalleryUrl -> VITE_PUBLIC_GALLERY_URL -> 'https://zenogallery.in'.
- * Never returns a *.workers.dev domain.
+ * Resolves the public share base URL for THIS isolated site2 project:
+ * Priority: customUrl -> siteSettings.publicGalleryUrl -> VITE_PUBLIC_GALLERY_URL -> window.location.origin.
  */
 export function getPublicGalleryBaseUrl(customUrl?: string): string {
   const envUrl =
@@ -60,11 +58,11 @@ export function getPublicGalleryBaseUrl(customUrl?: string): string {
   for (const raw of candidates) {
     if (!raw) continue;
     const normalized = raw.replace(/\/+$/, '');
-    if (!isDisallowedShareHost(normalized)) {
+    if (!isLegacyExternalHost(normalized)) {
       return normalized;
     }
   }
-  return DEFAULT_PUBLIC_GALLERY_URL;
+  return typeof window !== 'undefined' ? window.location.origin.replace(/\/+$/, '') : '';
 }
 
 export function getPublicAlbumShareUrl(

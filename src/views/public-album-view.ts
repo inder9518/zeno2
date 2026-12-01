@@ -6,12 +6,17 @@ import '@material/web/iconbutton/icon-button.js';
 import '@material/web/ripple/ripple.js';
 import {
   Album,
+  LinkGallery,
   MediaItem,
   PhotographerAbout,
   UploadedPhoto,
 } from '../types/media.ts';
 import { blobUrlCache } from '../utils/format.ts';
-import { findCanonicalAlbum, getPublicAlbumShareUrl } from '../api/api.ts';
+import {
+  findCanonicalAlbum,
+  getPublicAlbumShareUrl,
+  getPublicLinkGalleryShareUrl,
+} from '../api/api.ts';
 import { sharedStyles } from '../styles/shared.ts';
 import { isPhoneLayout } from '../utils/viewport.ts';
 import '../components/photo-gallery.ts';
@@ -20,8 +25,10 @@ import '../components/photo-gallery.ts';
 export class VaultPublicAlbumView extends LitElement {
   @property({ type: Array }) albums: Album[] = [];
   @property({ type: Array }) events: MediaItem[] = [];
+  @property({ type: Array }) linkGalleries: LinkGallery[] = [];
   @property({ type: Object }) about!: PhotographerAbout;
   @property({ type: String }) albumId = '';
+  @property({ type: String }) shareSlug = '';
   @property({ type: String }) publicGalleryUrl = '';
   @property({ type: String }) loadingEventId = '';
   @property({ type: Boolean, reflect: true }) desktop = !isPhoneLayout();
@@ -278,28 +285,90 @@ export class VaultPublicAlbumView extends LitElement {
     `,
   ];
 
-  private resolveAlbum(): Album | undefined {
-    return (
-      findCanonicalAlbum(this.albums, this.albumId) ??
-      this.albums.find((a) => a.isDefault) ??
-      this.albums[0]
-    );
-  }
+  private resolveTarget(): {
+    mode: 'album' | 'link' | 'event';
+    title: string;
+    description: string;
+    eventDate?: string;
+    location?: string;
+    coverUrl?: string;
+    heroUrl?: string;
+    posterBlob?: Blob;
+    id: string;
+    shareUrl: string;
+    isolatedEvents: MediaItem[];
+  } | null {
+    if (this.shareSlug) {
+      const cleanSlug = this.shareSlug.trim();
+      const lg = this.linkGalleries.find(
+        (g) => g.slug === cleanSlug || g.id === cleanSlug
+      );
+      if (lg) {
+        const idSet = new Set(lg.eventIds);
+        return {
+          mode: 'link',
+          id: lg.id,
+          title: lg.name,
+          description: lg.description,
+          eventDate: lg.eventDate,
+          location: lg.location,
+          coverUrl: lg.coverUrl,
+          shareUrl: getPublicLinkGalleryShareUrl(lg.slug || lg.id, this.publicGalleryUrl),
+          isolatedEvents: this.events.filter((ev) => idSet.has(ev.id)),
+        };
+      }
+      const singleEv = this.events.find((ev) => ev.id === cleanSlug);
+      if (singleEv) {
+        return {
+          mode: 'event',
+          id: singleEv.id,
+          title: singleEv.title,
+          description: singleEv.description,
+          eventDate: singleEv.eventDate,
+          location: singleEv.location,
+          coverUrl: singleEv.coverUrl,
+          posterBlob: singleEv.blob,
+          shareUrl: getPublicLinkGalleryShareUrl(singleEv.id, this.publicGalleryUrl),
+          isolatedEvents: [singleEv],
+        };
+      }
+      return null;
+    }
 
-  private getIsolatedEvents(album: Album | undefined): MediaItem[] {
-    if (!album) return [];
+    const album =
+      findCanonicalAlbum(this.albums, this.albumId) ??
+      (!this.albumId ? this.albums.find((a) => a.isDefault) ?? this.albums[0] : undefined);
+    if (!album) return null;
     const aliases = new Set([album.id, ...(album.aliasIds ?? [])].map((x) => x.trim()));
-    return this.events.filter(
-      (ev) =>
-        (ev.albumId && aliases.has(ev.albumId)) ||
-        ev.albumIds.some((id) => aliases.has(id))
-    );
+    return {
+      mode: 'album',
+      id: album.id,
+      title: album.name,
+      description: album.description,
+      eventDate: album.eventDate,
+      location: album.location,
+      coverUrl: album.coverUrl,
+      heroUrl: album.heroUrl,
+      posterBlob: album.posterBlob,
+      shareUrl: getPublicAlbumShareUrl(album.id, this.albums, this.publicGalleryUrl),
+      isolatedEvents: this.events.filter(
+        (ev) =>
+          (ev.albumId && aliases.has(ev.albumId)) ||
+          ev.albumIds.some((id) => aliases.has(id))
+      ),
+    };
   }
 
   protected updated(changed: PropertyValues) {
-    if (changed.has('albumId') || changed.has('albums') || changed.has('events')) {
-      const album = this.resolveAlbum();
-      const isolated = this.getIsolatedEvents(album);
+    if (
+      changed.has('albumId') ||
+      changed.has('shareSlug') ||
+      changed.has('albums') ||
+      changed.has('linkGalleries') ||
+      changed.has('events')
+    ) {
+      const target = this.resolveTarget();
+      const isolated = target?.isolatedEvents ?? [];
       if (isolated.length > 0 && !isolated.some((ev) => ev.id === this.selectedEventId)) {
         this.selectEvent(isolated[0]);
       }
@@ -319,13 +388,15 @@ export class VaultPublicAlbumView extends LitElement {
     }
   }
 
-  private getAlbumHeroSrc(album: Album, isolatedEvents: MediaItem[]): string | undefined {
-    if (album.heroUrl) return album.heroUrl;
-    if (album.coverUrl) return album.coverUrl;
-    if (album.posterBlob) {
-      return blobUrlCache.getUrl(`alb_${album.id}`, album.posterBlob);
+  private getTargetHeroSrc(
+    target: NonNullable<ReturnType<VaultPublicAlbumView['resolveTarget']>>
+  ): string | undefined {
+    if (target.heroUrl) return target.heroUrl;
+    if (target.coverUrl) return target.coverUrl;
+    if (target.posterBlob) {
+      return blobUrlCache.getUrl(`pub_${target.id}`, target.posterBlob);
     }
-    const firstEvWithCover = isolatedEvents.find((e) => e.coverUrl || e.blob);
+    const firstEvWithCover = target.isolatedEvents.find((e) => e.coverUrl || e.blob);
     if (firstEvWithCover?.coverUrl) return firstEvWithCover.coverUrl;
     if (firstEvWithCover?.blob) {
       return blobUrlCache.getUrl(`ev_${firstEvWithCover.id}`, firstEvWithCover.blob);
@@ -344,20 +415,20 @@ export class VaultPublicAlbumView extends LitElement {
   }
 
   render() {
-    const album = this.resolveAlbum();
-    if (!album) {
+    const target = this.resolveTarget();
+    if (!target) {
       return html`
         <div class="matte-hero">
-          <div class="title-medium">Album not found</div>
+          <div class="title-medium">Gallery Inactive or Not Found</div>
           <div class="body-medium" style="color:var(--md-sys-color-on-surface-variant);">
-            This album link may have expired or been removed.
+            This link is not active or has been removed from this site.
           </div>
         </div>
       `;
     }
 
-    const isolatedEvents = this.getIsolatedEvents(album);
-    const heroSrc = this.getAlbumHeroSrc(album, isolatedEvents);
+    const isolatedEvents = target.isolatedEvents;
+    const heroSrc = this.getTargetHeroSrc(target);
     const selectedEvent =
       isolatedEvents.find((ev) => ev.id === this.selectedEventId) ?? isolatedEvents[0];
     const totalAlbumPhotos = isolatedEvents.reduce(
@@ -370,21 +441,21 @@ export class VaultPublicAlbumView extends LitElement {
         <section class="matte-hero" aria-label="Album hero">
           <div class="hero-media">
             ${heroSrc
-              ? html`<img src=${heroSrc} alt=${album.name} />`
+              ? html`<img src=${heroSrc} alt=${target.title} />`
               : html`<span class="m3-icon" style="font-size:48px;">photo_album</span>`}
           </div>
 
           <div class="hero-body">
-            <h1 class="headline-small" style="margin:0;">${album.name}</h1>
+            <h1 class="headline-small" style="margin:0;">${target.title}</h1>
             <div class="chip-row">
-              ${album.eventDate
+              ${target.eventDate
                 ? html`<span class="matte-pill"
-                    ><span class="m3-icon" style="font-size:16px;">calendar_today</span>${album.eventDate}</span
+                    ><span class="m3-icon" style="font-size:16px;">calendar_today</span>${target.eventDate}</span
                   >`
                 : nothing}
-              ${album.location
+              ${target.location
                 ? html`<span class="matte-pill"
-                    ><span class="m3-icon" style="font-size:16px;">location_on</span>${album.location}</span
+                    ><span class="m3-icon" style="font-size:16px;">location_on</span>${target.location}</span
                   >`
                 : nothing}
               <span class="matte-pill">
@@ -392,9 +463,9 @@ export class VaultPublicAlbumView extends LitElement {
                 ${isolatedEvents.length} events · ${totalAlbumPhotos} photos
               </span>
             </div>
-            ${album.description
+            ${target.description
               ? html`<p class="body-medium" style="margin:0;color:var(--md-sys-color-on-surface-variant);">
-                  ${album.description}
+                  ${target.description}
                 </p>`
               : nothing}
             <div class="chip-row">
@@ -405,8 +476,13 @@ export class VaultPublicAlbumView extends LitElement {
                   this.dispatchEvent(
                     new CustomEvent('share-public-album', {
                       detail: {
-                        album,
-                        url: getPublicAlbumShareUrl(album.id, this.albums, this.publicGalleryUrl),
+                        album: {
+                          id: target.id,
+                          name: target.title,
+                          eventDate: target.eventDate,
+                          location: target.location,
+                        },
+                        url: target.shareUrl,
                       },
                       bubbles: true,
                       composed: true,
@@ -414,7 +490,7 @@ export class VaultPublicAlbumView extends LitElement {
                   )}
               >
                 <span class="m3-icon" style="font-size:18px;">share</span>
-                Share Album
+                Share Link
               </button>
               <button
                 type="button"
@@ -462,9 +538,9 @@ export class VaultPublicAlbumView extends LitElement {
         ${isolatedEvents.length === 0
           ? html`
               <div class="gallery-card">
-                <div class="title-medium">No events added to this album yet</div>
+                <div class="title-medium">No events added yet</div>
                 <div class="body-medium" style="color:var(--md-sys-color-on-surface-variant);margin-top:4px;">
-                  Events assigned to "${album.name}" will appear here exclusively.
+                  Events assigned to "${target.title}" will appear here exclusively.
                 </div>
               </div>
             `
