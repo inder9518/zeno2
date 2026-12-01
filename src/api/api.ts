@@ -32,6 +32,62 @@ import { generateFastThumbnail, optimizeCoverImage } from '../utils/image.ts';
 
 export const SITE2_LS_PREFIX = 'site2_';
 export const SITE2_BROADCAST_CHANNEL = 'site2_zeno_sync_channel';
+const DEFAULT_PUBLIC_GALLERY_URL = 'https://zenogallery.in';
+let cachedPublicGalleryUrl = '';
+
+export function setPublicGallerySettingsUrl(customUrl?: string): void {
+  cachedPublicGalleryUrl = (customUrl ?? '').trim();
+}
+
+function isDisallowedShareHost(candidate: string): boolean {
+  try {
+    const u = new URL(candidate);
+    return u.hostname.toLowerCase().endsWith('.workers.dev');
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Resolves the public share base URL:
+ * Priority: customUrl -> siteSettings.publicGalleryUrl -> VITE_PUBLIC_GALLERY_URL -> 'https://zenogallery.in'.
+ * Never returns a *.workers.dev domain.
+ */
+export function getPublicGalleryBaseUrl(customUrl?: string): string {
+  const envUrl =
+    ((import.meta as { env?: Record<string, string> }).env?.VITE_PUBLIC_GALLERY_URL ?? '').trim();
+  const candidates = [customUrl?.trim() || '', cachedPublicGalleryUrl, envUrl];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const normalized = raw.replace(/\/+$/, '');
+    if (!isDisallowedShareHost(normalized)) {
+      return normalized;
+    }
+  }
+  return DEFAULT_PUBLIC_GALLERY_URL;
+}
+
+export function getPublicAlbumShareUrl(
+  albumId: string,
+  albums?: Album[],
+  customUrl?: string
+): string {
+  const canonicalId = albums
+    ? findCanonicalAlbum(albums, albumId)?.id ?? albumId
+    : albumId;
+  return `${getPublicGalleryBaseUrl(customUrl)}/#album-${encodeURIComponent(canonicalId)}`;
+}
+
+export const getAlbumShareUrl = getPublicAlbumShareUrl;
+
+export function getPublicLinkGalleryShareUrl(slug: string, customUrl?: string): string {
+  return `${getPublicGalleryBaseUrl(customUrl)}/#share-${encodeURIComponent(slug)}`;
+}
+
+export function buildR2ImageUrl(key: string): string {
+  const cleanKey = key.replace(/^\/+/, '');
+  return `/api/images?key=${cleanKey}`;
+}
 
 function resolveApiBase(): string {
   const configured =
@@ -149,6 +205,7 @@ export async function fetchInitialVaultState(): Promise<{
       getAllLinkGalleries(),
       getAbout(),
     ]);
+    setPublicGallerySettingsUrl(local.settings.publicGalleryUrl);
     return {
       usingWorker: false,
       items: local.items.map((it) => ({
@@ -174,6 +231,9 @@ export async function fetchInitialVaultState(): Promise<{
     fetchJsonNoStore<MultiAlbum[] | Record<string, unknown>>('/api/db/site-content?key=multi_albums'),
   ]);
 
+  const mergedSettings = { ...DEFAULT_SETTINGS, ...settingsRaw };
+  setPublicGallerySettingsUrl(mergedSettings.publicGalleryUrl);
+
   return {
     usingWorker: true,
     items: events.map((ev) => ({
@@ -188,7 +248,7 @@ export async function fetchInitialVaultState(): Promise<{
     multiAlbums: Array.isArray(multiRaw) ? multiRaw : [],
     linkGalleries,
     about: { ...DEFAULT_ABOUT, ...aboutRaw },
-    settings: { ...DEFAULT_SETTINGS, ...settingsRaw },
+    settings: mergedSettings,
   };
 }
 
@@ -262,7 +322,7 @@ export async function uploadOptimizedCover(
     optimizedBlob,
     mimeType,
     key: uploaded.key,
-    url: uploaded.url,
+    url: uploaded.key ? buildR2ImageUrl(uploaded.key) : uploaded.url,
   };
 }
 
@@ -283,7 +343,11 @@ async function uploadSingleBlobToR2(
   if (!res.ok) {
     throw new Error(`Upload failed (${res.status})`);
   }
-  return (await res.json()) as { key: string; url: string };
+  const json = (await res.json()) as { key: string; url: string };
+  return {
+    key: json.key,
+    url: json.key ? buildR2ImageUrl(json.key) : json.url,
+  };
 }
 
 /**

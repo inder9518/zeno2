@@ -16,8 +16,15 @@ import {
   Route,
   UploadedPhoto,
 } from '../types/media.ts';
-import { blobUrlCache, buildShareUrl, createId, shareLink } from '../utils/format.ts';
-import { fetchPhotoCountsReport, uploadOptimizedCover } from '../api/api.ts';
+import { blobUrlCache, createId, shareLink } from '../utils/format.ts';
+import {
+  fetchPhotoCountsReport,
+  getPublicAlbumShareUrl,
+  getPublicGalleryBaseUrl,
+  getPublicLinkGalleryShareUrl,
+  uploadOptimizedCover,
+} from '../api/api.ts';
+import { generateQrDataUrl } from '../utils/qr.ts';
 import { sharedStyles } from '../styles/shared.ts';
 import { isPhoneLayout } from '../utils/viewport.ts';
 
@@ -68,8 +75,10 @@ export class VaultAdminView extends LitElement {
   // Profile & Settings drafts
   @state() private aboutDraft?: PhotographerAbout;
   @state() private siteNameDraft = '';
+  @state() private publicUrlDraft = '';
   @state() private logoUrlDraft = '';
   @state() private logoKeyDraft = '';
+  @state() private qrModal?: { title: string; subtitle: string; url: string };
 
   static styles = [
     sharedStyles,
@@ -234,6 +243,59 @@ export class VaultAdminView extends LitElement {
         flex-wrap: wrap;
         gap: 8px;
         align-items: center;
+      }
+
+      .qr-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 95;
+        background: rgba(24, 22, 34, 0.56);
+        backdrop-filter: blur(8px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 18px;
+      }
+
+      .qr-modal {
+        width: 100%;
+        max-width: 380px;
+        border-radius: 28px;
+        background: var(--neu-bg);
+        border: var(--neu-border);
+        box-shadow: var(--neu-shadow-raised);
+        padding: 20px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+        text-align: center;
+      }
+
+      .qr-box {
+        width: 220px;
+        height: 220px;
+        border-radius: 20px;
+        padding: 12px;
+        background: #ffffff;
+        box-shadow: var(--neu-shadow-inset-sm);
+      }
+
+      .qr-box img {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+
+      .qr-url {
+        width: 100%;
+        padding: 8px 12px;
+        border-radius: 12px;
+        background: var(--neu-bg-flat);
+        box-shadow: var(--neu-shadow-inset-sm);
+        font-size: 12px;
+        word-break: break-all;
+        color: var(--md-sys-color-primary);
       }
     `,
   ];
@@ -423,6 +485,10 @@ export class VaultAdminView extends LitElement {
   render() {
     const draftAbout = this.aboutDraft ?? this.about;
     const siteName = this.siteNameDraft || this.settings.libraryName;
+    const publicShareBase =
+      this.publicUrlDraft ||
+      this.settings.publicGalleryUrl ||
+      getPublicGalleryBaseUrl();
     const totalCounts =
       this.countsReport?.totalCount ??
       this.items.reduce((s, it) => s + (it.realPhotoCount ?? it.photos?.length ?? 0), 0);
@@ -718,18 +784,60 @@ export class VaultAdminView extends LitElement {
                         <button
                           type="button"
                           class="tab-pill"
-                          @click=${() =>
-                            this.emitNavigate({ screen: 'public-album', albumId: alb.id })}
+                          @click=${() => {
+                            const url = getPublicAlbumShareUrl(
+                              alb.id,
+                              this.albums,
+                              this.settings.publicGalleryUrl
+                            );
+                            window.open(url, '_blank', 'noopener');
+                          }}
                         >
-                          Open Public View
+                          <span class="m3-icon" style="font-size:16px;">open_in_new</span>
+                          Open Preview
+                        </button>
+                        <button
+                          type="button"
+                          class="tab-pill"
+                          @click=${async () => {
+                            const url = getPublicAlbumShareUrl(
+                              alb.id,
+                              this.albums,
+                              this.settings.publicGalleryUrl
+                            );
+                            const out = await shareLink(alb.name, 'Master Album Link', url);
+                            this.emitToast(
+                              out === 'shared' ? `Shared ${alb.name}` : `Copied: ${url}`
+                            );
+                          }}
+                        >
+                          <span class="m3-icon" style="font-size:16px;">content_copy</span>
+                          Copy Share Link
                         </button>
                         <button
                           type="button"
                           class="tab-pill"
                           @click=${() =>
-                            void shareLink(alb.name, 'Album Link', buildShareUrl({ album: alb.id }))}
+                            (this.qrModal = {
+                              title: alb.name,
+                              subtitle: 'Master Album Share Link',
+                              url: getPublicAlbumShareUrl(
+                                alb.id,
+                                this.albums,
+                                this.settings.publicGalleryUrl
+                              ),
+                            })}
                         >
-                          Copy Link
+                          <span class="m3-icon" style="font-size:16px;">qr_code_2</span>
+                          QR Code
+                        </button>
+                        <button
+                          type="button"
+                          class="tab-pill"
+                          @click=${() =>
+                            this.emitNavigate({ screen: 'public-album', albumId: alb.id })}
+                        >
+                          Local View
                         </button>
                         <button
                           type="button"
@@ -799,14 +907,52 @@ export class VaultAdminView extends LitElement {
               </div>
 
               <div class="list-grid">
-                ${this.linkGalleries.map(
-                  (lg) => html`
+                ${this.linkGalleries.map((lg) => {
+                  const shareUrl = getPublicLinkGalleryShareUrl(
+                    lg.slug || lg.id,
+                    this.settings.publicGalleryUrl
+                  );
+                  return html`
                     <div class="row-card">
                       <div class="title-small">${lg.name}</div>
                       <div class="body-small" style="color:var(--md-sys-color-on-surface-variant);">
                         ${lg.eventIds.length} linked events
                       </div>
                       <div class="actions-wrap">
+                        <button
+                          type="button"
+                          class="tab-pill"
+                          @click=${() => window.open(shareUrl, '_blank', 'noopener')}
+                        >
+                          <span class="m3-icon" style="font-size:16px;">open_in_new</span>
+                          Open Preview
+                        </button>
+                        <button
+                          type="button"
+                          class="tab-pill"
+                          @click=${async () => {
+                            const out = await shareLink(lg.name, 'Gallery Share Link', shareUrl);
+                            this.emitToast(
+                              out === 'shared' ? `Shared ${lg.name}` : `Copied: ${shareUrl}`
+                            );
+                          }}
+                        >
+                          <span class="m3-icon" style="font-size:16px;">content_copy</span>
+                          Copy Share Link
+                        </button>
+                        <button
+                          type="button"
+                          class="tab-pill"
+                          @click=${() =>
+                            (this.qrModal = {
+                              title: lg.name,
+                              subtitle: 'Gallery Share Link',
+                              url: shareUrl,
+                            })}
+                        >
+                          <span class="m3-icon" style="font-size:16px;">qr_code_2</span>
+                          QR Code
+                        </button>
                         <button
                           type="button"
                           class="tab-pill"
@@ -824,8 +970,8 @@ export class VaultAdminView extends LitElement {
                         </button>
                       </div>
                     </div>
-                  `
-                )}
+                  `;
+                })}
               </div>
             `
           : nothing}
@@ -877,6 +1023,13 @@ export class VaultAdminView extends LitElement {
                     .value=${siteName}
                     @input=${(e: Event) =>
                       (this.siteNameDraft = (e.target as HTMLInputElement).value)}
+                  />
+                  <input
+                    class="neu-input"
+                    placeholder="Public Share Base URL (https://zenogallery.in)"
+                    .value=${publicShareBase}
+                    @input=${(e: Event) =>
+                      (this.publicUrlDraft = (e.target as HTMLInputElement).value)}
                   />
                   <input
                     class="neu-input"
@@ -976,6 +1129,7 @@ export class VaultAdminView extends LitElement {
                             settings: {
                               ...this.settings,
                               libraryName: siteName,
+                              publicGalleryUrl: getPublicGalleryBaseUrl(publicShareBase),
                               logoKey: this.logoKeyDraft || this.settings.logoKey,
                               logoUrl: this.logoUrlDraft || this.settings.logoUrl,
                             },
@@ -993,6 +1147,70 @@ export class VaultAdminView extends LitElement {
             `
           : nothing}
       </div>
+
+      ${this.qrModal
+        ? html`
+            <div
+              class="qr-backdrop"
+              role="dialog"
+              aria-label="QR Code Share"
+              @click=${(e: Event) => {
+                if (e.target === e.currentTarget) this.qrModal = undefined;
+              }}
+            >
+              <div class="qr-modal">
+                <div style="width:100%;display:flex;align-items:center;justify-content:space-between;">
+                  <div style="text-align:left;">
+                    <div class="title-medium">${this.qrModal.title}</div>
+                    <div class="body-small" style="color:var(--md-sys-color-on-surface-variant);">
+                      ${this.qrModal.subtitle}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    class="tab-pill"
+                    style="padding:7px;"
+                    @click=${() => (this.qrModal = undefined)}
+                  >
+                    <span class="m3-icon" style="font-size:18px;">close</span>
+                  </button>
+                </div>
+
+                <div class="qr-box">
+                  <img src=${generateQrDataUrl(this.qrModal.url)} alt="Share QR Code" />
+                </div>
+
+                <div class="qr-url">${this.qrModal.url}</div>
+
+                <div class="actions-wrap" style="justify-content:center;">
+                  <button
+                    type="button"
+                    class="tab-pill"
+                    @click=${async () => {
+                      if (!this.qrModal) return;
+                      await shareLink(this.qrModal.title, this.qrModal.subtitle, this.qrModal.url);
+                      this.emitToast(`Copied: ${this.qrModal.url}`);
+                    }}
+                  >
+                    <span class="m3-icon" style="font-size:16px;">content_copy</span>
+                    Copy Link
+                  </button>
+                  <button
+                    type="button"
+                    class="tab-pill"
+                    @click=${() => {
+                      if (!this.qrModal) return;
+                      window.open(this.qrModal.url, '_blank', 'noopener');
+                    }}
+                  >
+                    <span class="m3-icon" style="font-size:16px;">open_in_new</span>
+                    Open Preview
+                  </button>
+                </div>
+              </div>
+            </div>
+          `
+        : nothing}
     `;
   }
 }

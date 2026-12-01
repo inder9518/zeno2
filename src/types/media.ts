@@ -150,6 +150,7 @@ export interface AppSettings {
   libraryName: string;
   logoKey?: string;
   logoUrl?: string;
+  publicGalleryUrl?: string;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -159,6 +160,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   libraryName: 'Zeno Gallery',
   logoKey: '',
   logoUrl: '',
+  publicGalleryUrl: 'https://zenogallery.in',
 };
 
 export interface EventPhotoCountSummary {

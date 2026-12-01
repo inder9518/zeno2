@@ -10,8 +10,8 @@ import {
   PhotographerAbout,
   UploadedPhoto,
 } from '../types/media.ts';
-import { blobUrlCache, buildShareUrl } from '../utils/format.ts';
-import { findCanonicalAlbum } from '../api/api.ts';
+import { blobUrlCache } from '../utils/format.ts';
+import { findCanonicalAlbum, getPublicAlbumShareUrl } from '../api/api.ts';
 import { sharedStyles } from '../styles/shared.ts';
 import { isPhoneLayout } from '../utils/viewport.ts';
 import '../components/photo-gallery.ts';
@@ -22,6 +22,7 @@ export class VaultPublicAlbumView extends LitElement {
   @property({ type: Array }) events: MediaItem[] = [];
   @property({ type: Object }) about!: PhotographerAbout;
   @property({ type: String }) albumId = '';
+  @property({ type: String }) publicGalleryUrl = '';
   @property({ type: String }) loadingEventId = '';
   @property({ type: Boolean, reflect: true }) desktop = !isPhoneLayout();
 
@@ -405,7 +406,7 @@ export class VaultPublicAlbumView extends LitElement {
                     new CustomEvent('share-public-album', {
                       detail: {
                         album,
-                        url: buildShareUrl({ album: album.id }),
+                        url: getPublicAlbumShareUrl(album.id, this.albums, this.publicGalleryUrl),
                       },
                       bubbles: true,
                       composed: true,

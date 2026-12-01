@@ -20,6 +20,7 @@ self.addEventListener('activate', (event) => {
 
 function isR2ImageRequest(url) {
   return (
+    url.pathname === '/api/images' ||
     url.pathname.startsWith('/api/images/') ||
     url.hostname.endsWith('.r2.dev') ||
     url.hostname.includes('r2.cloudflarestorage.com')

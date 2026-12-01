@@ -562,8 +562,8 @@ export default {
             String(rec.albumId ?? ''),
             r2Key,
             thumbKey,
-            String(rec.url || `/api/images/${r2Key}`),
-            String(rec.thumbUrl || (thumbKey ? `/api/images/${thumbKey}` : '')),
+            String(rec.url || `/api/images?key=${r2Key}`),
+            String(rec.thumbUrl || (thumbKey ? `/api/images?key=${thumbKey}` : '')),
             String(rec.fileName ?? ''),
             String(rec.mimeType ?? 'image/jpeg'),
             Number(rec.size) || 0,
@@ -844,13 +844,20 @@ export default {
         return jsonResponse({
           ok: true,
           key,
-          url: `/api/images/${key}`,
+          url: `/api/images?key=${key}`,
         });
       }
 
-      // ---- R2 IMAGE PROXY (Strict site2/ prefix) ----
-      if (pathname.startsWith('/api/images/') && request.method === 'GET') {
-        const key = assertSite2Key(pathname.slice('/api/images/'.length));
+      // ---- R2 IMAGE PROXY (Strict site2/ prefix; supports /api/images?key=site2/... and /api/images/site2/...) ----
+      if (
+        (pathname === '/api/images' || pathname.startsWith('/api/images/')) &&
+        request.method === 'GET'
+      ) {
+        const rawKey =
+          pathname === '/api/images'
+            ? url.searchParams.get('key') || ''
+            : pathname.slice('/api/images/'.length);
+        const key = assertSite2Key(rawKey);
         const obj = await env.R2_BUCKET.get(key);
         if (!obj) {
           return jsonResponse({ error: 'Image not found' }, 404);

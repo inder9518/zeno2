@@ -44,12 +44,15 @@ import {
   fetchEventPhotosLazy,
   fetchInitialVaultState,
   findCanonicalAlbum,
+  getPublicAlbumShareUrl,
+  getPublicLinkGalleryShareUrl,
   saveAboutApi,
   saveAlbumApi,
   saveEventApi,
   saveLinkGalleryApi,
   saveMultiAlbumApi,
   saveSettingsApi,
+  setPublicGallerySettingsUrl,
   subscribeSite2Sync,
   uploadOptimizedCover,
   uploadPhotosToWorker,
@@ -572,6 +575,17 @@ export class VaultApp extends LitElement {
       }
       if (targetId) {
         return { screen: 'public-album', albumId: targetId };
+      }
+    }
+    if (hash.startsWith('share-')) {
+      const slug = decodeURIComponent(hash.slice('share-'.length));
+      const matchedItem = this.items.find((i) => i.id === slug);
+      if (matchedItem) {
+        return { screen: 'item-detail', itemId: matchedItem.id };
+      }
+      const matchedLg = this.linkGalleries.find((g) => g.slug === slug || g.id === slug);
+      if (matchedLg?.eventIds[0]) {
+        return { screen: 'item-detail', itemId: matchedLg.eventIds[0] };
       }
     }
 
@@ -1384,12 +1398,18 @@ export class VaultApp extends LitElement {
       await this.shareUrlTarget(
         it.title,
         [it.eventDate, it.location].filter(Boolean).join(' · ') || 'Zeno Gallery',
-        buildShareUrl({ gallery: it.id })
+        getPublicLinkGalleryShareUrl(it.id, this.settings.publicGalleryUrl)
       );
       return;
     }
-    const links = chosen.map((it) => `${it.title}: ${buildShareUrl({ gallery: it.id })}`).join('\n');
-    await this.shareUrlTarget('Gallery links', links, buildShareUrl({ section: 'gallery' }));
+    const links = chosen
+      .map((it) => `${it.title}: ${getPublicLinkGalleryShareUrl(it.id, this.settings.publicGalleryUrl)}`)
+      .join('\n');
+    await this.shareUrlTarget(
+      'Gallery links',
+      links,
+      getPublicLinkGalleryShareUrl(chosen[0].id, this.settings.publicGalleryUrl)
+    );
   }
 
   private async handleBulkShareAlbums(ids: string[]) {
@@ -1400,12 +1420,18 @@ export class VaultApp extends LitElement {
       await this.shareUrlTarget(
         alb.name,
         [alb.eventDate, alb.location].filter(Boolean).join(' · ') || 'Zeno Gallery Album',
-        buildShareUrl({ album: alb.id })
+        getPublicAlbumShareUrl(alb.id, this.albums, this.settings.publicGalleryUrl)
       );
       return;
     }
-    const links = chosen.map((a) => `${a.name}: ${buildShareUrl({ album: a.id })}`).join('\n');
-    await this.shareUrlTarget('Album links', links, buildShareUrl({ section: 'albums' }));
+    const links = chosen
+      .map((a) => `${a.name}: ${getPublicAlbumShareUrl(a.id, this.albums, this.settings.publicGalleryUrl)}`)
+      .join('\n');
+    await this.shareUrlTarget(
+      'Album links',
+      links,
+      getPublicAlbumShareUrl(chosen[0].id, this.albums, this.settings.publicGalleryUrl)
+    );
   }
 
   private async handleBulkFavoriteMulti(ids: string[]) {
@@ -1586,7 +1612,11 @@ export class VaultApp extends LitElement {
                 e.detail.album.name,
                 [e.detail.album.eventDate, e.detail.album.location].filter(Boolean).join(' · ') ||
                   'Zeno Gallery Album',
-                buildShareUrl({ album: e.detail.album.id })
+                getPublicAlbumShareUrl(
+                  e.detail.album.id,
+                  this.albums,
+                  this.settings.publicGalleryUrl
+                )
               )}
             @upload-album-photos=${(
               e: CustomEvent<{ album: Album; photos: UploadedPhoto[] }>
@@ -1737,7 +1767,7 @@ export class VaultApp extends LitElement {
                 e.detail.item.title,
                 [e.detail.item.eventDate, e.detail.item.location].filter(Boolean).join(' · ') ||
                   'Zeno Gallery',
-                buildShareUrl({ gallery: e.detail.item.id })
+                getPublicLinkGalleryShareUrl(e.detail.item.id, this.settings.publicGalleryUrl)
               )}
             @upload-item-photos=${(
               e: CustomEvent<{ item: MediaItem; photos: UploadedPhoto[] }>
@@ -1812,6 +1842,7 @@ export class VaultApp extends LitElement {
             .events=${this.items}
             .about=${this.about}
             .albumId=${r.albumId}
+            .publicGalleryUrl=${this.settings.publicGalleryUrl || ''}
             .loadingEventId=${this.loadingEventId}
             @request-load-event-photos=${(e: CustomEvent<{ eventId: string }>) =>
               void this.loadEventPhotosLazy(e.detail.eventId)}
@@ -1866,6 +1897,7 @@ export class VaultApp extends LitElement {
             }}
             @update-settings=${async (e: CustomEvent<{ settings: AppSettings }>) => {
               this.settings = e.detail.settings;
+              setPublicGallerySettingsUrl(this.settings.publicGalleryUrl);
               await saveSettingsApi(this.settings);
               this.showToast('Site settings saved');
             }}
@@ -1882,6 +1914,7 @@ export class VaultApp extends LitElement {
             @install-app=${() => void this.triggerInstallApp()}
             @update-settings=${async (e: CustomEvent<{ settings: AppSettings }>) => {
               this.settings = e.detail.settings;
+              setPublicGallerySettingsUrl(this.settings.publicGalleryUrl);
               await saveSettingsApi(this.settings);
               this.showToast('Preferences saved');
             }}
