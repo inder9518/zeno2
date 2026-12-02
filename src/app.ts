@@ -117,6 +117,7 @@ export class VaultApp extends LitElement {
   @state() private isStandalone = false;
   @state() private deferredInstallPrompt?: BeforeInstallPromptEvent;
   @state() private desktopMode = !isPhoneLayout();
+  @state() private pendingPublicEventId = '';
   private toastTimer?: number;
   private pointerQuery?: MediaQueryList;
   private activeUploadJobs = 0;
@@ -171,6 +172,17 @@ export class VaultApp extends LitElement {
         display: grid;
         grid-template-columns: clamp(200px, 18vw, 256px) minmax(0, 1fr);
         grid-template-rows: auto minmax(0, 1fr);
+      }
+
+      :host([desktop]) .phone-shell.public-isolated {
+        min-width: 0;
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr);
+      }
+
+      :host([desktop]) .phone-shell.public-isolated .stage-wrapper {
+        grid-column: 1 / -1;
+        grid-row: 1 / -1;
       }
 
       :host([desktop]) .desktop-sidebar {
@@ -591,7 +603,15 @@ export class VaultApp extends LitElement {
       }
     }, 12000);
     const initialRoute = this.resolveRouteFromUrl();
-    if (initialRoute.screen !== 'home') {
+    if (initialRoute.screen === 'public-album' || initialRoute.screen === 'link-gallery') {
+      this.navStack = [initialRoute];
+      this.route = initialRoute;
+      history.replaceState(
+        { route: initialRoute, depth: 0 } satisfies HistoryEntry,
+        '',
+        window.location.href
+      );
+    } else if (initialRoute.screen !== 'home') {
       this.navStack = [{ screen: 'home' }, initialRoute];
       this.route = initialRoute;
       history.replaceState({ route: { screen: 'home' }, depth: 0 } satisfies HistoryEntry, '', buildShareUrl());
@@ -604,12 +624,15 @@ export class VaultApp extends LitElement {
   private resolveRouteFromUrl(): Route {
     const hash = (window.location.hash || '').replace(/^#/, '').trim();
     const params = new URLSearchParams(window.location.search);
+    this.pendingPublicEventId = params.get('event') || '';
 
     if (hash === 'admin' || params.get('admin') === '1') {
       return { screen: 'admin' };
     }
     if (hash.startsWith('album-')) {
-      const targetId = decodeURIComponent(hash.slice('album-'.length));
+      const rawAfter = hash.slice('album-'.length);
+      const albumToken = rawAfter.split(/[?&#]|\/event\/|__event__|-event-/)[0];
+      const targetId = decodeURIComponent(albumToken);
       const matched = findCanonicalAlbum(this.albums, targetId);
       if (matched) {
         return { screen: 'public-album', albumId: matched.id };
@@ -619,15 +642,16 @@ export class VaultApp extends LitElement {
       }
     }
     if (hash.startsWith('share-')) {
-      const slug = decodeURIComponent(hash.slice('share-'.length));
+      const rawAfter = hash.slice('share-'.length);
+      const slug = decodeURIComponent(rawAfter.split(/[?&#]/)[0]);
       if (slug) {
         return { screen: 'link-gallery', slug };
       }
     }
 
     const galleryId = params.get('gallery');
-    if (galleryId && this.items.some((i) => i.id === galleryId)) {
-      return { screen: 'item-detail', itemId: galleryId };
+    if (galleryId) {
+      return { screen: 'link-gallery', slug: galleryId };
     }
     const albumId = params.get('album');
     if (albumId) {
@@ -638,15 +662,8 @@ export class VaultApp extends LitElement {
       return { screen: 'public-album', albumId };
     }
     const multiId = params.get('multi');
-    const eventId = params.get('event');
     if (multiId) {
-      const m = this.multiAlbums.find((x) => x.id === multiId);
-      if (m) {
-        if (eventId && m.events?.some((e) => e.id === eventId)) {
-          return { screen: 'multi-event-detail', multiAlbumId: multiId, eventId };
-        }
-        return { screen: 'multi-album-detail', multiAlbumId: multiId };
-      }
+      return { screen: 'link-gallery', slug: `multi:${multiId}` };
     }
     const section = params.get('section');
     if (section === 'gallery') return { screen: 'gallery', filterKind: 'all' };
@@ -2085,14 +2102,22 @@ export class VaultApp extends LitElement {
             ?desktop=${this.desktopMode}
             .albums=${this.albums}
             .events=${this.items}
+            .multiAlbums=${this.multiAlbums}
             .linkGalleries=${this.linkGalleries}
             .about=${this.about}
             .albumId=${r.screen === 'public-album' ? r.albumId : ''}
             .shareSlug=${r.screen === 'link-gallery' ? r.slug : ''}
+            .initialEventId=${this.pendingPublicEventId}
             .publicGalleryUrl=${this.settings.publicGalleryUrl || ''}
+            .studioSiteName=${this.settings.libraryName || 'Zeno Gallery'}
             .loadingEventId=${this.loadingEventId}
             @request-load-event-photos=${(e: CustomEvent<{ eventId: string }>) =>
               void this.loadEventPhotosLazy(e.detail.eventId)}
+            @request-load-album-photos=${(e: CustomEvent<{ albumId: string }>) =>
+              void this.loadAlbumPhotosLazy(e.detail.albumId)}
+            @request-load-multi-event-photos=${(
+              e: CustomEvent<{ multiAlbumId: string; eventId: string }>
+            ) => void this.loadMultiEventPhotosLazy(e.detail.multiAlbumId, e.detail.eventId)}
             @share-public-album=${(e: CustomEvent<{ album: Album; url: string }>) =>
               void this.shareUrlTarget(
                 e.detail.album.name,
@@ -2245,6 +2270,8 @@ export class VaultApp extends LitElement {
   }
 
   render() {
+    const isPublicView =
+      this.route.screen === 'public-album' || this.route.screen === 'link-gallery';
     const isRootTab = this.isTopTab(this.route.screen);
     const stats = computeStats(this.items, this.albums, this.multiAlbums);
     const animClass =
@@ -2257,8 +2284,11 @@ export class VaultApp extends LitElement {
     const fabCfg = this.getFabConfig();
 
     return html`
-      <div class="phone-shell">
-        <aside class="desktop-sidebar" aria-label="Desktop navigation">
+      <div class="phone-shell ${isPublicView ? 'public-isolated' : ''}">
+        ${isPublicView
+          ? nothing
+          : html`
+              <aside class="desktop-sidebar" aria-label="Desktop navigation">
           <div class="sidebar-group-label label-medium">Menu</div>
 
           <button
@@ -2386,42 +2416,47 @@ export class VaultApp extends LitElement {
               : nothing}
           </div>
         </aside>
+        `}
 
-        <div class="header-wrap">
-          <header class="top-app-bar ${this.scrolled ? 'scrolled' : ''} ${isRootTab ? 'root-tab' : ''}">
-            ${isRootTab
-              ? html`
-                  <md-icon-button
-                    class="mobile-only-menu"
-                    aria-label="Open navigation menu"
-                    @click=${() => (this.drawerOpen = true)}
-                  >
-                    <span class="m3-icon">menu</span>
-                  </md-icon-button>
-                `
-              : html`
-                  <md-icon-button aria-label="Go back" @click=${this.goBack}>
-                    <span class="m3-icon">arrow_back</span>
-                  </md-icon-button>
-                `}
+        ${isPublicView
+          ? nothing
+          : html`
+              <div class="header-wrap">
+                <header class="top-app-bar ${this.scrolled ? 'scrolled' : ''} ${isRootTab ? 'root-tab' : ''}">
+                  ${isRootTab
+                    ? html`
+                        <md-icon-button
+                          class="mobile-only-menu"
+                          aria-label="Open navigation menu"
+                          @click=${() => (this.drawerOpen = true)}
+                        >
+                          <span class="m3-icon">menu</span>
+                        </md-icon-button>
+                      `
+                    : html`
+                        <md-icon-button aria-label="Go back" @click=${this.goBack}>
+                          <span class="m3-icon">arrow_back</span>
+                        </md-icon-button>
+                      `}
 
-            <div class="top-title">
-              ${this.desktopMode
-                ? html`
-                    <zeno-logo
-                      class="desktop-header-logo"
-                      variant="topbar"
-                      @click=${() => this.navigateTo({ screen: 'home' })}
-                    ></zeno-logo>
-                  `
-                : this.route.screen === 'home'
-                  ? html`<zeno-logo variant="topbar"></zeno-logo>`
-                  : html`<h1 class="title-large top-title-text" style="margin:0;">${this.getTopBarTitle()}</h1>`}
-            </div>
+                  <div class="top-title">
+                    ${this.desktopMode
+                      ? html`
+                          <zeno-logo
+                            class="desktop-header-logo"
+                            variant="topbar"
+                            @click=${() => this.navigateTo({ screen: 'home' })}
+                          ></zeno-logo>
+                        `
+                      : this.route.screen === 'home'
+                        ? html`<zeno-logo variant="topbar"></zeno-logo>`
+                        : html`<h1 class="title-large top-title-text" style="margin:0;">${this.getTopBarTitle()}</h1>`}
+                  </div>
 
-            <div class="header-spacer" aria-hidden="true"></div>
-          </header>
-        </div>
+                  <div class="header-spacer" aria-hidden="true"></div>
+                </header>
+              </div>
+            `}
 
         <div class="stage-wrapper">
           <main
@@ -2440,7 +2475,7 @@ export class VaultApp extends LitElement {
               : nothing}
           </main>
 
-          ${fabCfg.show
+          ${!isPublicView && fabCfg.show
             ? html`
                 <vault-fab-menu
                   .open=${this.fabMenuOpen}
@@ -2462,63 +2497,71 @@ export class VaultApp extends LitElement {
             : nothing}
         </div>
 
-        <div class="nav-bar-wrap">
-          <nav class="nav-dock" role="tablist" aria-label="Main navigation">
-            ${(
-              [
-                { idx: 0, label: 'Home', icon: 'home' },
-                { idx: 1, label: 'Search', icon: 'search' },
-                { idx: 2, label: 'Saved', icon: 'favorite' },
-                { idx: 3, label: 'Settings', icon: 'settings' },
-              ] as const
-            ).map((tab) => {
-              const active = activeTabIdx === tab.idx;
-              return html`
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected=${active}
-                  class="nav-tab-btn ${active ? 'active' : ''}"
-                  @click=${() => this.selectTab(tab.idx)}
-                >
-                  <span class="m3-icon ${active ? 'filled' : ''}" style="font-size:22px;">
-                    ${tab.icon}
-                  </span>
-                  <span class="nav-tab-label">${tab.label}</span>
-                </button>
-              `;
-            })}
-          </nav>
-        </div>
+        ${isPublicView
+          ? nothing
+          : html`
+              <div class="nav-bar-wrap">
+                <nav class="nav-dock" role="tablist" aria-label="Main navigation">
+                  ${(
+                    [
+                      { idx: 0, label: 'Home', icon: 'home' },
+                      { idx: 1, label: 'Search', icon: 'search' },
+                      { idx: 2, label: 'Saved', icon: 'favorite' },
+                      { idx: 3, label: 'Settings', icon: 'settings' },
+                    ] as const
+                  ).map((tab) => {
+                    const active = activeTabIdx === tab.idx;
+                    return html`
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected=${active}
+                        class="nav-tab-btn ${active ? 'active' : ''}"
+                        @click=${() => this.selectTab(tab.idx)}
+                      >
+                        <span class="m3-icon ${active ? 'filled' : ''}" style="font-size:22px;">
+                          ${tab.icon}
+                        </span>
+                        <span class="nav-tab-label">${tab.label}</span>
+                      </button>
+                    `;
+                  })}
+                </nav>
+              </div>
+            `}
 
-        <vault-nav-drawer
-          .open=${this.drawerOpen}
-          .currentRoute=${this.route}
-          .stats=${stats}
-          .libraryName=${this.settings.libraryName || 'Title'}
-          .isStandalone=${this.isStandalone}
-          .canPromptInstall=${Boolean(this.deferredInstallPrompt)}
-          @close-drawer=${() => (this.drawerOpen = false)}
-          @install-app=${() => void this.triggerInstallApp()}
-          @navigate=${(e: CustomEvent<{ route: Route }>) => this.navigateTo(e.detail.route)}
-        ></vault-nav-drawer>
+        ${isPublicView
+          ? nothing
+          : html`
+              <vault-nav-drawer
+                .open=${this.drawerOpen}
+                .currentRoute=${this.route}
+                .stats=${stats}
+                .libraryName=${this.settings.libraryName || 'Title'}
+                .isStandalone=${this.isStandalone}
+                .canPromptInstall=${Boolean(this.deferredInstallPrompt)}
+                @close-drawer=${() => (this.drawerOpen = false)}
+                @install-app=${() => void this.triggerInstallApp()}
+                @navigate=${(e: CustomEvent<{ route: Route }>) => this.navigateTo(e.detail.route)}
+              ></vault-nav-drawer>
 
-        <vault-dialogs
-          .mode=${this.dialogMode}
-          .albums=${this.albums}
-          .items=${this.items}
-          @close-dialog=${() => (this.dialogMode = { type: 'closed' })}
-          @save-item=${(e: CustomEvent<{ item: MediaItem }>) =>
-            void this.handleSaveItem(e.detail.item)}
-          @save-album=${(e: CustomEvent<{ album: Album }>) =>
-            void this.handleSaveAlbum(e.detail.album)}
-          @save-multi-album=${(e: CustomEvent<{ multiAlbum: MultiAlbum }>) =>
-            void this.handleSaveMultiAlbum(e.detail.multiAlbum)}
-          @save-multi-event=${(
-            e: CustomEvent<{ multiAlbumId: string; event: MultiAlbumEvent }>
-          ) => void this.handleSaveMultiEvent(e.detail.multiAlbumId, e.detail.event)}
-          @toast=${(e: CustomEvent<{ message: string }>) => this.showToast(e.detail.message)}
-        ></vault-dialogs>
+              <vault-dialogs
+                .mode=${this.dialogMode}
+                .albums=${this.albums}
+                .items=${this.items}
+                @close-dialog=${() => (this.dialogMode = { type: 'closed' })}
+                @save-item=${(e: CustomEvent<{ item: MediaItem }>) =>
+                  void this.handleSaveItem(e.detail.item)}
+                @save-album=${(e: CustomEvent<{ album: Album }>) =>
+                  void this.handleSaveAlbum(e.detail.album)}
+                @save-multi-album=${(e: CustomEvent<{ multiAlbum: MultiAlbum }>) =>
+                  void this.handleSaveMultiAlbum(e.detail.multiAlbum)}
+                @save-multi-event=${(
+                  e: CustomEvent<{ multiAlbumId: string; event: MultiAlbumEvent }>
+                ) => void this.handleSaveMultiEvent(e.detail.multiAlbumId, e.detail.event)}
+                @toast=${(e: CustomEvent<{ message: string }>) => this.showToast(e.detail.message)}
+              ></vault-dialogs>
+            `}
 
         ${this.toastMessage
           ? html`<div class="snackbar body-medium" role="status">${this.toastMessage}</div>`
