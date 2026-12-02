@@ -44,6 +44,7 @@ import {
   fetchEventPhotosLazy,
   fetchInitialVaultState,
   findCanonicalAlbum,
+  buildPublicSiteUrl,
   getPublicAlbumShareUrl,
   getPublicLinkGalleryShareUrl,
   saveAboutApi,
@@ -1479,12 +1480,18 @@ export class VaultApp extends LitElement {
       await this.shareUrlTarget(
         m.name,
         [m.eventDate, m.location].filter(Boolean).join(' · ') || 'Zeno Gallery Collection',
-        buildShareUrl({ multi: m.id })
+        buildPublicSiteUrl({ multi: m.id }, this.settings.publicGalleryUrl)
       );
       return;
     }
-    const links = chosen.map((m) => `${m.name}: ${buildShareUrl({ multi: m.id })}`).join('\n');
-    await this.shareUrlTarget('Multiple album links', links, buildShareUrl({ section: 'multi' }));
+    const links = chosen
+      .map((m) => `${m.name}: ${buildPublicSiteUrl({ multi: m.id }, this.settings.publicGalleryUrl)}`)
+      .join('\n');
+    await this.shareUrlTarget(
+      'Multiple album links',
+      links,
+      buildPublicSiteUrl({ section: 'multi' }, this.settings.publicGalleryUrl)
+    );
   }
 
   private async handleExportBackup() {
@@ -1548,7 +1555,7 @@ export class VaultApp extends LitElement {
               void this.shareUrlTarget(
                 'Zeno Gallery',
                 'Check out Zeno Gallery',
-                buildShareUrl()
+                buildPublicSiteUrl(undefined, this.settings.publicGalleryUrl)
               )}
             @voice-search=${(e: CustomEvent<{ onResult: (t: string) => void }>) =>
               this.handleVoiceSearch(e.detail.onResult)}
@@ -1697,7 +1704,7 @@ export class VaultApp extends LitElement {
                 [e.detail.multiAlbum.eventDate, e.detail.multiAlbum.location]
                   .filter(Boolean)
                   .join(' · ') || 'Zeno Gallery Collection',
-                buildShareUrl({ multi: e.detail.multiAlbum.id })
+                buildPublicSiteUrl({ multi: e.detail.multiAlbum.id }, this.settings.publicGalleryUrl)
               )}
             @share-multi-event=${(
               e: CustomEvent<{ multiAlbum: MultiAlbum; event: MultiAlbumEvent }>
@@ -1706,10 +1713,13 @@ export class VaultApp extends LitElement {
                 e.detail.event.name,
                 [e.detail.event.eventDate, e.detail.event.location].filter(Boolean).join(' · ') ||
                   e.detail.multiAlbum.name,
-                buildShareUrl({
-                  multi: e.detail.multiAlbum.id,
-                  event: e.detail.event.id,
-                })
+                buildPublicSiteUrl(
+                  {
+                    multi: e.detail.multiAlbum.id,
+                    event: e.detail.event.id,
+                  },
+                  this.settings.publicGalleryUrl
+                )
               )}
             @delete-multi-event=${(
               e: CustomEvent<{ multiAlbumId: string; event: MultiAlbumEvent }>

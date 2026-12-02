@@ -32,6 +32,7 @@ import { generateFastThumbnail, optimizeCoverImage } from '../utils/image.ts';
 
 export const SITE2_LS_PREFIX = 'site2_';
 export const SITE2_BROADCAST_CHANNEL = 'site2_zeno_sync_channel';
+const DEFAULT_SYNC_SITE_URL = 'https://sync.zenogallery.in';
 let cachedPublicGalleryUrl = '';
 
 export function setPublicGallerySettingsUrl(customUrl?: string): void {
@@ -41,7 +42,8 @@ export function setPublicGallerySettingsUrl(customUrl?: string): void {
 function isLegacyExternalHost(candidate: string): boolean {
   try {
     const u = new URL(candidate);
-    return u.hostname.toLowerCase() === 'zenogallery.in' || u.hostname.toLowerCase() === 'www.zenogallery.in';
+    const host = u.hostname.toLowerCase();
+    return host === 'zenogallery.in' || host === 'www.zenogallery.in';
   } catch {
     return true;
   }
@@ -49,7 +51,7 @@ function isLegacyExternalHost(candidate: string): boolean {
 
 /**
  * Resolves the public share base URL for THIS isolated site2 project:
- * Priority: customUrl -> siteSettings.publicGalleryUrl -> VITE_PUBLIC_GALLERY_URL -> window.location.origin.
+ * Priority: customUrl -> siteSettings.publicGalleryUrl -> VITE_PUBLIC_GALLERY_URL -> 'https://sync.zenogallery.in'.
  */
 export function getPublicGalleryBaseUrl(customUrl?: string): string {
   const envUrl =
@@ -62,7 +64,20 @@ export function getPublicGalleryBaseUrl(customUrl?: string): string {
       return normalized;
     }
   }
-  return typeof window !== 'undefined' ? window.location.origin.replace(/\/+$/, '') : '';
+  return DEFAULT_SYNC_SITE_URL;
+}
+
+export function buildPublicSiteUrl(
+  params?: Record<string, string>,
+  customUrl?: string
+): string {
+  const url = new URL(`${getPublicGalleryBaseUrl(customUrl)}/`);
+  if (params) {
+    for (const [k, v] of Object.entries(params)) {
+      if (v) url.searchParams.set(k, v);
+    }
+  }
+  return url.toString();
 }
 
 export function getPublicAlbumShareUrl(
@@ -94,7 +109,7 @@ function resolveApiBase(): string {
     /\/+$/,
     ''
   );
-  if (base.toLowerCase().includes('zenogallery.in')) {
+  if (base && isLegacyExternalHost(base)) {
     throw new Error('Blocked legacy zenogallery.in API access from site2 workspace');
   }
   return base;

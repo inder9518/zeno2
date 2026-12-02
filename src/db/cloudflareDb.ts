@@ -12,6 +12,7 @@ export {
   findCanonicalAlbum,
   setPublicGallerySettingsUrl,
   getPublicGalleryBaseUrl,
+  buildPublicSiteUrl,
   getPublicAlbumShareUrl,
   getAlbumShareUrl,
   getPublicLinkGalleryShareUrl,
