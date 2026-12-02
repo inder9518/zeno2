@@ -75,6 +75,44 @@ function getEdgeCache(): Cache | undefined {
   return storage?.default;
 }
 
+const NOINDEX_HEADER = 'noindex, nofollow, noarchive, nosnippet, noimageindex';
+const BLOCKED_SEARCH_HOST = 'sync.zenogallery.in';
+const NOINDEX_META_TAGS =
+  '<meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex, notranslate" />' +
+  '<meta name="googlebot" content="noindex, nofollow, noarchive, nosnippet, noimageindex" />' +
+  '<meta name="bingbot" content="noindex, nofollow, noarchive, nosnippet" />';
+
+function isBlockedSearchHost(hostname: string): boolean {
+  return hostname.toLowerCase() === BLOCKED_SEARCH_HOST;
+}
+
+async function applyHostRobotsPolicy(url: URL, res: Response): Promise<Response> {
+  if (!isBlockedSearchHost(url.hostname)) {
+    return res;
+  }
+  const contentType = res.headers.get('content-type') || '';
+  const headers = new Headers(res.headers);
+  headers.set('X-Robots-Tag', NOINDEX_HEADER);
+
+  if (contentType.includes('text/html')) {
+    const html = await res.text();
+    const patched = html.includes('<head>')
+      ? html.replace('<head>', `<head>\n    ${NOINDEX_META_TAGS}`)
+      : html;
+    return new Response(patched, {
+      status: res.status,
+      statusText: res.statusText,
+      headers,
+    });
+  }
+
+  return new Response(res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers,
+  });
+}
+
 function corsHeaders(extra: Record<string, string> = {}): HeadersInit {
   return {
     'Access-Control-Allow-Origin': '*',
@@ -365,7 +403,34 @@ export default {
     const url = new URL(request.url);
     const { pathname } = url;
 
-    try {
+    const res = await (async (): Promise<Response> => {
+      try {
+        if (pathname === '/robots.txt' && request.method === 'GET') {
+          const blocked = isBlockedSearchHost(url.hostname);
+          const body = blocked
+            ? [
+                'User-agent: *',
+                'Disallow: /',
+                '',
+                'User-agent: Googlebot',
+                'Disallow: /',
+                '',
+                'User-agent: Googlebot-Image',
+                'Disallow: /',
+                '',
+                'User-agent: Bingbot',
+                'Disallow: /',
+              ].join('\n')
+            : ['User-agent: *', 'Allow: /'].join('\n');
+          return new Response(body, {
+            status: 200,
+            headers: {
+              'Content-Type': 'text/plain; charset=utf-8',
+              'Cache-Control': 'no-cache, no-store, must-revalidate',
+            },
+          });
+        }
+
       if (pathname === '/api/health') {
         await ensureSite2Schema(env.DB);
         return jsonResponse({
@@ -966,5 +1031,8 @@ export default {
       const status = message.includes('Forbidden') ? 403 : 500;
       return jsonResponse({ error: message }, status);
     }
+    })();
+
+    return applyHostRobotsPolicy(url, res);
   },
 };
