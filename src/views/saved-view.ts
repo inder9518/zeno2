@@ -4,6 +4,7 @@ import '@material/web/button/filled-tonal-button.js';
 import '@material/web/ripple/ripple.js';
 import { Album, MediaItem, MultiAlbum, MultiAlbumEvent, Route } from '../types/media.ts';
 import { blobUrlCache, KIND_META } from '../utils/format.ts';
+import { resolvePhotoThumbSrc } from '../api/api.ts';
 import { sharedStyles } from '../styles/shared.ts';
 import { isPhoneLayout } from '../utils/viewport.ts';
 
@@ -170,11 +171,13 @@ export class VaultSavedView extends LitElement {
                     (item.mimeType.startsWith('image/') ||
                       item.kind === 'photo' ||
                       item.kind === 'gallery');
-                  const url = isImg
-                    ? blobUrlCache.getUrl(item.id, item.blob)
-                    : item.photos?.[0]
-                      ? blobUrlCache.getUrl(`up_${item.photos[0].id}`, item.photos[0].blob)
-                      : undefined;
+                  const url =
+                    item.coverUrl ||
+                    (isImg
+                      ? blobUrlCache.getUrl(item.id, item.blob)
+                      : item.photos?.[0]
+                        ? resolvePhotoThumbSrc(item.photos[0])
+                        : undefined);
                   const sub = [item.eventDate, item.location].filter(Boolean).join(' · ');
                   return html`
                     <div
@@ -230,11 +233,14 @@ export class VaultSavedView extends LitElement {
               </div>
               <div class="saved-grid">
                 ${favAlbums.map((alb) => {
-                  const url = alb.posterBlob
-                    ? blobUrlCache.getUrl(`alb_poster_${alb.id}`, alb.posterBlob)
-                    : alb.photos?.[0]
-                      ? blobUrlCache.getUrl(`up_${alb.photos[0].id}`, alb.photos[0].blob)
-                      : undefined;
+                  const url =
+                    alb.coverUrl ||
+                    alb.heroUrl ||
+                    (alb.posterBlob
+                      ? blobUrlCache.getUrl(`alb_poster_${alb.id}`, alb.posterBlob)
+                      : alb.photos?.[0]
+                        ? resolvePhotoThumbSrc(alb.photos[0])
+                        : undefined);
                   const sub = [alb.eventDate, alb.location].filter(Boolean).join(' · ');
                   return html`
                     <div
@@ -288,9 +294,11 @@ export class VaultSavedView extends LitElement {
               </div>
               <div class="saved-grid">
                 ${favMulti.map((multi) => {
-                  const url = multi.posterBlob
-                    ? blobUrlCache.getUrl(`multi_poster_${multi.id}`, multi.posterBlob)
-                    : undefined;
+                  const url =
+                    multi.coverUrl ||
+                    (multi.posterBlob
+                      ? blobUrlCache.getUrl(`multi_poster_${multi.id}`, multi.posterBlob)
+                      : undefined);
                   const sub = [multi.eventDate, multi.location].filter(Boolean).join(' · ');
                   return html`
                     <div
@@ -335,11 +343,13 @@ export class VaultSavedView extends LitElement {
                   `;
                 })}
                 ${favEvents.map(({ multiAlbumId, event }) => {
-                  const url = event.posterBlob
-                    ? blobUrlCache.getUrl(`mev_poster_${event.id}`, event.posterBlob)
-                    : event.photos?.[0]
-                      ? blobUrlCache.getUrl(`up_${event.photos[0].id}`, event.photos[0].blob)
-                      : undefined;
+                  const url =
+                    event.coverUrl ||
+                    (event.posterBlob
+                      ? blobUrlCache.getUrl(`mev_poster_${event.id}`, event.posterBlob)
+                      : event.photos?.[0]
+                        ? resolvePhotoThumbSrc(event.photos[0])
+                        : undefined);
                   const sub = [event.eventDate, event.location].filter(Boolean).join(' · ');
                   return html`
                     <div

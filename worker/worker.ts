@@ -52,6 +52,7 @@ interface AlbumRow {
   is_default: number;
   created_at: number;
   updated_at: number;
+  realPhotoCount?: number;
 }
 
 interface LinkGalleryRow {
@@ -222,14 +223,28 @@ const STATIC_DB_CACHE_PATHS = [
   '/api/db/about',
   '/api/db/settings',
   '/api/db/site-content',
+  '/api/db/site-content?key=multi_albums',
   '/api/db/photos/counts',
 ];
 
+async function bumpSyncVersion(db: D1Database): Promise<number> {
+  const version = Date.now();
+  await db
+    .prepare(
+      'INSERT OR REPLACE INTO site2_site_content (key, value, updated_at) VALUES (?, ?, ?)'
+    )
+    .bind('sync_meta', JSON.stringify({ version }), version)
+    .run();
+  return version;
+}
+
 function purgeDbEdgeCache(
+  db: D1Database,
   origin: string,
   ctx: WorkerExecutionContext,
   extraPaths: string[] = []
 ): void {
+  ctx.waitUntil(bumpSyncVersion(db).catch(() => undefined));
   const cache = getEdgeCache();
   if (!cache) return;
   const allPaths = Array.from(new Set([...STATIC_DB_CACHE_PATHS, ...extraPaths]));
@@ -311,6 +326,7 @@ function mapAlbumRow(row: AlbumRow) {
     isDefault: row.is_default === 1,
     createdAt: Number(row.created_at) || 0,
     updatedAt: Number(row.updated_at) || 0,
+    realPhotoCount: Number(row.realPhotoCount ?? 0),
   };
 }
 
@@ -363,6 +379,15 @@ export default {
 
       if (pathname.startsWith('/api/db/')) {
         await ensureSite2Schema(env.DB);
+      }
+
+      if (pathname === '/api/db/sync-version' && request.method === 'GET') {
+        const row = await env.DB.prepare(
+          'SELECT updated_at AS version FROM site2_site_content WHERE key = ?'
+        )
+          .bind('sync_meta')
+          .first<{ version: number }>();
+        return jsonResponse({ version: Number(row?.version ?? 0) }, 200, 'no-store');
       }
 
       // ---- EVENTS (site2_events) ----
@@ -432,7 +457,7 @@ export default {
           )
           .run();
 
-        purgeDbEdgeCache(url.origin, ctx, albumId ? [`/api/db/events?albumId=${encodeURIComponent(albumId)}`] : []);
+        purgeDbEdgeCache(env.DB, url.origin, ctx, albumId ? [`/api/db/events?albumId=${encodeURIComponent(albumId)}`] : []);
         return jsonResponse({ ok: true, id });
       }
 
@@ -470,7 +495,7 @@ export default {
         if (existingEvent?.album_id) {
           extra.push(`/api/db/events?albumId=${encodeURIComponent(existingEvent.album_id)}`);
         }
-        purgeDbEdgeCache(url.origin, ctx, extra);
+        purgeDbEdgeCache(env.DB, url.origin, ctx, extra);
         return jsonResponse({ ok: true, id });
       }
 
@@ -578,6 +603,7 @@ export default {
         }
 
         purgeDbEdgeCache(
+          env.DB,
           url.origin,
           ctx,
           Array.from(eventIds).map((ev) => `/api/db/photos?eventId=${encodeURIComponent(ev)}`)
@@ -601,20 +627,25 @@ export default {
               safeDeleteR2Key(env.R2_BUCKET, existing.thumb_key),
             ])
           );
-          purgeDbEdgeCache(url.origin, ctx, [
+          purgeDbEdgeCache(env.DB, url.origin, ctx, [
             `/api/db/photos?eventId=${encodeURIComponent(existing.event_id)}`,
           ]);
         } else {
-          purgeDbEdgeCache(url.origin, ctx);
+          purgeDbEdgeCache(env.DB, url.origin, ctx);
         }
         return jsonResponse({ ok: true, id });
       }
 
-      // ---- ALBUMS (site2_albums — canonical ID + aliasIds) ----
+      // ---- ALBUMS (site2_albums — canonical ID + aliasIds + realPhotoCount) ----
       if (pathname === '/api/db/albums' && request.method === 'GET') {
         return cachedDbGet(request, ctx, async () => {
           const rows = await env.DB.prepare(
-            'SELECT * FROM site2_albums ORDER BY updated_at DESC, created_at DESC'
+            `SELECT a.*, COALESCE(pc.cnt, 0) AS realPhotoCount
+             FROM site2_albums a
+             LEFT JOIN (
+               SELECT event_id, COUNT(*) AS cnt FROM site2_photos GROUP BY event_id
+             ) pc ON pc.event_id = ('album:' || a.id)
+             ORDER BY a.updated_at DESC, a.created_at DESC`
           ).all<AlbumRow>();
           return (rows.results ?? []).map(mapAlbumRow);
         });
@@ -652,28 +683,43 @@ export default {
           )
           .run();
 
-        purgeDbEdgeCache(url.origin, ctx);
+        purgeDbEdgeCache(env.DB, url.origin, ctx);
         return jsonResponse({ ok: true, id });
       }
 
       if (pathname.startsWith('/api/db/albums/') && request.method === 'DELETE') {
         const id = decodeURIComponent(pathname.slice('/api/db/albums/'.length));
+        const ownerKey = `album:${id}`;
         const existing = await env.DB.prepare(
           'SELECT cover_key, hero_key FROM site2_albums WHERE id = ?'
         )
           .bind(id)
           .first<{ cover_key: string; hero_key: string }>();
 
-        await env.DB.prepare('DELETE FROM site2_albums WHERE id = ?').bind(id).run();
-        if (existing) {
-          ctx.waitUntil(
-            Promise.all([
-              safeDeleteR2Key(env.R2_BUCKET, existing.cover_key),
-              safeDeleteR2Key(env.R2_BUCKET, existing.hero_key),
-            ])
-          );
+        const albumPhotoRows = await env.DB.prepare(
+          'SELECT r2_key, thumb_key FROM site2_photos WHERE event_id = ?'
+        )
+          .bind(ownerKey)
+          .all<{ r2_key: string; thumb_key: string }>();
+
+        const keysToDelete = new Set<string>();
+        if (existing?.cover_key) keysToDelete.add(existing.cover_key);
+        if (existing?.hero_key) keysToDelete.add(existing.hero_key);
+        for (const p of albumPhotoRows.results ?? []) {
+          if (p.r2_key) keysToDelete.add(p.r2_key);
+          if (p.thumb_key) keysToDelete.add(p.thumb_key);
         }
-        purgeDbEdgeCache(url.origin, ctx);
+
+        await env.DB.batch([
+          env.DB.prepare('DELETE FROM site2_photos WHERE event_id = ?').bind(ownerKey),
+          env.DB.prepare('DELETE FROM site2_albums WHERE id = ?').bind(id),
+        ]);
+        ctx.waitUntil(
+          Promise.all(Array.from(keysToDelete).map((k) => safeDeleteR2Key(env.R2_BUCKET, k)))
+        );
+        purgeDbEdgeCache(env.DB, url.origin, ctx, [
+          `/api/db/photos?eventId=${encodeURIComponent(ownerKey)}`,
+        ]);
         return jsonResponse({ ok: true, id });
       }
 
@@ -717,7 +763,7 @@ export default {
           )
           .run();
 
-        purgeDbEdgeCache(url.origin, ctx);
+        purgeDbEdgeCache(env.DB, url.origin, ctx);
         return jsonResponse({ ok: true, id });
       }
 
@@ -733,7 +779,7 @@ export default {
         if (existing?.cover_key) {
           ctx.waitUntil(safeDeleteR2Key(env.R2_BUCKET, existing.cover_key));
         }
-        purgeDbEdgeCache(url.origin, ctx);
+        purgeDbEdgeCache(env.DB, url.origin, ctx);
         return jsonResponse({ ok: true, id });
       }
 
@@ -794,7 +840,7 @@ export default {
         )
           .bind(key, JSON.stringify(body.value ?? {}), Date.now())
           .run();
-        purgeDbEdgeCache(url.origin, ctx);
+        purgeDbEdgeCache(env.DB, url.origin, ctx);
         return jsonResponse({ ok: true, key });
       }
 

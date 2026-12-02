@@ -60,6 +60,8 @@ export interface Album {
   eventDate?: string;
   location?: string;
   coverItemId?: string;
+  realPhotoCount?: number;
+  photosLoaded?: boolean;
   favorite: boolean;
   createdAt: number;
   updatedAt: number;

@@ -12,6 +12,7 @@ import {
   matchesItemQuery,
   matchesMultiAlbumQuery,
 } from '../utils/format.ts';
+import { resolvePhotoThumbSrc } from '../api/api.ts';
 import { sharedStyles } from '../styles/shared.ts';
 import { isPhoneLayout } from '../utils/viewport.ts';
 
@@ -165,11 +166,13 @@ export class VaultSearchView extends LitElement {
                           (item.mimeType.startsWith('image/') ||
                             item.kind === 'photo' ||
                             item.kind === 'gallery');
-                        const url = isImg
-                          ? blobUrlCache.getUrl(item.id, item.blob)
-                          : item.photos?.[0]
-                            ? blobUrlCache.getUrl(`up_${item.photos[0].id}`, item.photos[0].blob)
-                            : undefined;
+                        const url =
+                          item.coverUrl ||
+                          (isImg
+                            ? blobUrlCache.getUrl(item.id, item.blob)
+                            : item.photos?.[0]
+                              ? resolvePhotoThumbSrc(item.photos[0])
+                              : undefined);
                         const sub = [item.eventDate, item.location].filter(Boolean).join(' · ');
                         return html`
                           <div class="expressive-list-item-wrap">
@@ -199,11 +202,14 @@ export class VaultSearchView extends LitElement {
                     <div class="title-small group-label">Albums (${matchedAlbums.length})</div>
                     <md-list class="expressive-list">
                       ${matchedAlbums.map((alb) => {
-                        const cover = alb.posterBlob
-                          ? blobUrlCache.getUrl(`alb_poster_${alb.id}`, alb.posterBlob)
-                          : alb.photos?.[0]
-                            ? blobUrlCache.getUrl(`up_${alb.photos[0].id}`, alb.photos[0].blob)
-                            : undefined;
+                        const cover =
+                          alb.coverUrl ||
+                          alb.heroUrl ||
+                          (alb.posterBlob
+                            ? blobUrlCache.getUrl(`alb_poster_${alb.id}`, alb.posterBlob)
+                            : alb.photos?.[0]
+                              ? resolvePhotoThumbSrc(alb.photos[0])
+                              : undefined);
                         const sub = [alb.eventDate, alb.location].filter(Boolean).join(' · ');
                         return html`
                           <div class="expressive-list-item-wrap">
@@ -239,9 +245,11 @@ export class VaultSearchView extends LitElement {
                     </div>
                     <md-list class="expressive-list">
                       ${matchedMulti.map((multi) => {
-                        const cover = multi.posterBlob
-                          ? blobUrlCache.getUrl(`multi_poster_${multi.id}`, multi.posterBlob)
-                          : undefined;
+                        const cover =
+                          multi.coverUrl ||
+                          (multi.posterBlob
+                            ? blobUrlCache.getUrl(`multi_poster_${multi.id}`, multi.posterBlob)
+                            : undefined);
                         const sub = [
                           `${(multi.events ?? []).length} events`,
                           multi.eventDate,

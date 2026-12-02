@@ -1,4 +1,4 @@
-import { LitElement, css, html, nothing } from 'lit';
+import { LitElement, PropertyValues, css, html, nothing } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
 import '@material/web/button/filled-button.js';
 import '@material/web/button/filled-tonal-button.js';
@@ -10,6 +10,7 @@ import '@material/web/chips/filter-chip.js';
 import '@material/web/ripple/ripple.js';
 import { Album, MediaItem, MultiAlbum, MultiAlbumEvent, Route, UploadedPhoto } from '../types/media.ts';
 import { blobUrlCache, downloadBlob, KIND_META } from '../utils/format.ts';
+import { resolvePhotoThumbSrc } from '../api/api.ts';
 import { sharedStyles } from '../styles/shared.ts';
 import { isPhoneLayout } from '../utils/viewport.ts';
 import '../components/photo-gallery.ts';
@@ -389,6 +390,26 @@ export class VaultMultiAlbumsView extends LitElement {
     this.photoGalleryEl?.openPicker();
   }
 
+  protected updated(changed: PropertyValues) {
+    if (
+      (changed.has('multiAlbumId') || changed.has('eventId') || changed.has('multiAlbums')) &&
+      this.multiAlbumId &&
+      this.eventId
+    ) {
+      const m = this.multiAlbums.find((x) => x.id === this.multiAlbumId);
+      const ev = m?.events?.find((e) => e.id === this.eventId);
+      if (ev && !ev.photosLoaded) {
+        this.dispatchEvent(
+          new CustomEvent('request-load-multi-event-photos', {
+            detail: { multiAlbumId: this.multiAlbumId, eventId: this.eventId },
+            bubbles: true,
+            composed: true,
+          })
+        );
+      }
+    }
+  }
+
   disconnectedCallback(): void {
     super.disconnectedCallback();
     this.stopReelTimer();
@@ -559,14 +580,17 @@ export class VaultMultiAlbumsView extends LitElement {
               ${this.multiAlbums.map((multi) => {
                 const eventsCount = (multi.events ?? []).length;
                 const selected = this.selectedIds.includes(multi.id);
-                const posterUrl = multi.posterBlob
-                  ? blobUrlCache.getUrl(`multi_poster_${multi.id}`, multi.posterBlob)
-                  : multi.events?.[0]?.posterBlob
-                    ? blobUrlCache.getUrl(
-                        `mev_poster_${multi.events[0].id}`,
-                        multi.events[0].posterBlob
-                      )
-                    : undefined;
+                const posterUrl =
+                  multi.coverUrl ||
+                  (multi.posterBlob
+                    ? blobUrlCache.getUrl(`multi_poster_${multi.id}`, multi.posterBlob)
+                    : multi.events?.[0]?.coverUrl ||
+                      (multi.events?.[0]?.posterBlob
+                        ? blobUrlCache.getUrl(
+                            `mev_poster_${multi.events[0].id}`,
+                            multi.events[0].posterBlob
+                          )
+                        : undefined));
                 const subParts = [multi.eventDate, multi.location].filter(Boolean).join(' · ');
                 return html`
                   <button
@@ -618,9 +642,9 @@ export class VaultMultiAlbumsView extends LitElement {
   }
 
   private renderEventDetail(multi: MultiAlbum, ev: MultiAlbumEvent) {
-    const posterUrl = ev.posterBlob
-      ? blobUrlCache.getUrl(`mev_poster_${ev.id}`, ev.posterBlob)
-      : undefined;
+    const posterUrl =
+      ev.coverUrl ||
+      (ev.posterBlob ? blobUrlCache.getUrl(`mev_poster_${ev.id}`, ev.posterBlob) : undefined);
 
     return html`
       <div class="hero-card">
@@ -765,29 +789,34 @@ export class VaultMultiAlbumsView extends LitElement {
       ...events.map((ev) => ({
         title: ev.name,
         subtitle: [ev.eventDate, ev.location].filter(Boolean).join(' · ') || undefined,
-        url: ev.posterBlob
-          ? blobUrlCache.getUrl(`mev_poster_${ev.id}`, ev.posterBlob)
-          : ev.photos?.[0]
-            ? blobUrlCache.getUrl(`up_${ev.photos[0].id}`, ev.photos[0].blob)
-            : undefined,
+        url:
+          ev.coverUrl ||
+          (ev.posterBlob
+            ? blobUrlCache.getUrl(`mev_poster_${ev.id}`, ev.posterBlob)
+            : ev.photos?.[0]
+              ? resolvePhotoThumbSrc(ev.photos[0])
+              : undefined),
         icon: 'event',
       })),
       ...combinedItems.map((it) => ({
         title: it.title,
         subtitle: [it.eventDate, it.location].filter(Boolean).join(' · ') || undefined,
         url:
-          it.blob &&
+          it.coverUrl ||
+          (it.blob &&
           (it.mimeType.startsWith('image/') || it.kind === 'photo' || it.kind === 'gallery')
             ? blobUrlCache.getUrl(it.id, it.blob)
-            : undefined,
+            : undefined),
         icon: KIND_META[it.kind].icon,
       })),
     ];
     const safeIdx = reelSlides.length > 0 ? this.reelIndex % reelSlides.length : 0;
     const activeSlide = reelSlides[safeIdx];
-    const posterUrl = multi.posterBlob
-      ? blobUrlCache.getUrl(`multi_poster_${multi.id}`, multi.posterBlob)
-      : undefined;
+    const posterUrl =
+      multi.coverUrl ||
+      (multi.posterBlob
+        ? blobUrlCache.getUrl(`multi_poster_${multi.id}`, multi.posterBlob)
+        : undefined);
 
     return html`
       <div class="hero-card">
@@ -1015,12 +1044,14 @@ export class VaultMultiAlbumsView extends LitElement {
         : html`
             <div class="events-grid">
               ${events.map((ev) => {
-                const evUrl = ev.posterBlob
-                  ? blobUrlCache.getUrl(`mev_poster_${ev.id}`, ev.posterBlob)
-                  : ev.photos?.[0]
-                    ? blobUrlCache.getUrl(`up_${ev.photos[0].id}`, ev.photos[0].blob)
-                    : undefined;
-                const photoCount = ev.photos?.length ?? 0;
+                const evUrl =
+                  ev.coverUrl ||
+                  (ev.posterBlob
+                    ? blobUrlCache.getUrl(`mev_poster_${ev.id}`, ev.posterBlob)
+                    : ev.photos?.[0]
+                      ? resolvePhotoThumbSrc(ev.photos[0])
+                      : undefined);
+                const photoCount = ev.realPhotoCount ?? ev.photos?.length ?? 0;
                 const sub = [ev.eventDate, ev.location].filter(Boolean).join(' · ');
                 return html`
                   <button

@@ -9,10 +9,7 @@ import {
   itemOwnerKey,
   albumOwnerKey,
   eventOwnerKey,
-  deletePhotoById,
   deletePhotosByOwner,
-  saveAlbum,
-  saveMultiAlbum,
   savePhotoBatch,
   updatePhotoThumbs,
 } from './db/storage.ts';
@@ -43,6 +40,7 @@ import {
   deletePhotoApi,
   fetchEventPhotosLazy,
   fetchInitialVaultState,
+  fetchSyncVersion,
   findCanonicalAlbum,
   buildPublicSiteUrl,
   getPublicAlbumShareUrl,
@@ -505,6 +503,9 @@ export class VaultApp extends LitElement {
   ];
 
   private unsubscribeSync?: () => void;
+  private syncTimer?: number;
+  private syncInFlight = false;
+  private lastRemoteVersion = 0;
 
   private syncLayoutMode = () => {
     const isDesktop = !isPhoneLayout();
@@ -515,15 +516,44 @@ export class VaultApp extends LitElement {
 
   private handleVisibilityResume = () => {
     if (document.visibilityState === 'visible') {
-      void this.loadAll();
+      void this.syncIfRemoteChanged();
     }
   };
 
   private handlePageShow = (e: PageTransitionEvent) => {
     if (e.persisted) {
-      void this.loadAll();
+      void this.syncIfRemoteChanged();
     }
   };
+
+  private handleWindowFocusOrOnline = () => {
+    void this.syncIfRemoteChanged();
+  };
+
+  private async syncIfRemoteChanged() {
+    if (this.syncInFlight || this.activeUploadJobs > 0) return;
+    this.syncInFlight = true;
+    try {
+      if (!this.usingWorker) {
+        await this.loadAll();
+        return;
+      }
+      const remoteVersion = await fetchSyncVersion();
+      if (remoteVersion === 0 || remoteVersion !== this.lastRemoteVersion) {
+        await this.loadAll();
+        this.lastRemoteVersion = remoteVersion;
+        if (this.route.screen === 'item-detail') {
+          void this.loadEventPhotosLazy(this.route.itemId);
+        } else if (this.route.screen === 'album-detail') {
+          void this.loadAlbumPhotosLazy(this.route.albumId);
+        } else if (this.route.screen === 'multi-event-detail') {
+          void this.loadMultiEventPhotosLazy(this.route.multiAlbumId, this.route.eventId);
+        }
+      }
+    } finally {
+      this.syncInFlight = false;
+    }
+  }
 
   private handleHashChange = () => {
     const next = this.resolveRouteFromUrl();
@@ -545,11 +575,21 @@ export class VaultApp extends LitElement {
     window.addEventListener('beforeunload', this.handleBeforeUnload);
     document.addEventListener('visibilitychange', this.handleVisibilityResume);
     window.addEventListener('pageshow', this.handlePageShow);
+    window.addEventListener('focus', this.handleWindowFocusOrOnline);
+    window.addEventListener('online', this.handleWindowFocusOrOnline);
     this.unsubscribeSync = subscribeSite2Sync(() => void this.loadAll());
     this.isStandalone =
       window.matchMedia('(display-mode: standalone)').matches ||
       Boolean((navigator as unknown as { standalone?: boolean }).standalone);
     await this.loadAll();
+    if (this.usingWorker) {
+      this.lastRemoteVersion = await fetchSyncVersion();
+    }
+    this.syncTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && this.usingWorker) {
+        void this.syncIfRemoteChanged();
+      }
+    }, 12000);
     const initialRoute = this.resolveRouteFromUrl();
     if (initialRoute.screen !== 'home') {
       this.navStack = [{ screen: 'home' }, initialRoute];
@@ -626,6 +666,9 @@ export class VaultApp extends LitElement {
     window.removeEventListener('beforeunload', this.handleBeforeUnload);
     document.removeEventListener('visibilitychange', this.handleVisibilityResume);
     window.removeEventListener('pageshow', this.handlePageShow);
+    window.removeEventListener('focus', this.handleWindowFocusOrOnline);
+    window.removeEventListener('online', this.handleWindowFocusOrOnline);
+    if (this.syncTimer) clearInterval(this.syncTimer);
     this.unsubscribeSync?.();
     blobUrlCache.revokeAll();
   }
@@ -661,22 +704,59 @@ export class VaultApp extends LitElement {
   }
 
   private async loadAll() {
-    const prevById = new Map(this.items.map((it) => [it.id, it]));
+    const prevItems = new Map(this.items.map((it) => [it.id, it]));
+    const prevAlbums = new Map(this.albums.map((a) => [a.id, a]));
+    const prevMulti = new Map(this.multiAlbums.map((m) => [m.id, m]));
     const fresh = await fetchInitialVaultState();
     this.usingWorker = fresh.usingWorker;
+
     this.items = fresh.items.map((ev) => {
-      const prev = prevById.get(ev.id);
+      const prev = prevItems.get(ev.id);
       if (
         fresh.usingWorker &&
         prev?.photosLoaded &&
+        prev.updatedAt === ev.updatedAt &&
         (prev.realPhotoCount ?? prev.photos?.length ?? 0) === (ev.realPhotoCount ?? 0)
       ) {
         return { ...ev, photos: prev.photos, photosLoaded: true };
       }
       return ev;
     });
-    this.albums = fresh.albums;
-    this.multiAlbums = fresh.multiAlbums;
+
+    this.albums = fresh.albums.map((alb) => {
+      const prev = prevAlbums.get(alb.id);
+      if (
+        fresh.usingWorker &&
+        prev?.photosLoaded &&
+        prev.updatedAt === alb.updatedAt &&
+        (prev.realPhotoCount ?? prev.photos?.length ?? 0) === (alb.realPhotoCount ?? 0)
+      ) {
+        return { ...alb, photos: prev.photos, photosLoaded: true };
+      }
+      return alb;
+    });
+
+    this.multiAlbums = fresh.multiAlbums.map((m) => {
+      const prevM = prevMulti.get(m.id);
+      if (!fresh.usingWorker || !prevM) return m;
+      const prevEvMap = new Map((prevM.events ?? []).map((e) => [e.id, e]));
+      return {
+        ...m,
+        events: (m.events ?? []).map((ev) => {
+          const prevEv = prevEvMap.get(ev.id);
+          if (
+            prevEv?.photosLoaded &&
+            prevEv.updatedAt === ev.updatedAt &&
+            (prevEv.realPhotoCount ?? prevEv.photos?.length ?? 0) ===
+              (ev.realPhotoCount ?? ev.photos?.length ?? 0)
+          ) {
+            return { ...ev, photos: prevEv.photos, photosLoaded: true };
+          }
+          return ev;
+        }),
+      };
+    });
+
     this.linkGalleries = fresh.linkGalleries;
     this.about = fresh.about;
     this.settings = fresh.settings;
@@ -706,6 +786,56 @@ export class VaultApp extends LitElement {
       if (this.loadingEventId === eventId) {
         this.loadingEventId = '';
       }
+    }
+  }
+
+  private async loadAlbumPhotosLazy(albumId: string) {
+    if (!albumId || !this.usingWorker) return;
+    const current = this.albums.find((a) => a.id === albumId);
+    if (current?.photosLoaded) return;
+    try {
+      const photos = await fetchEventPhotosLazy(albumOwnerKey(albumId));
+      this.albums = this.albums.map((a) =>
+        a.id === albumId
+          ? {
+              ...a,
+              photos,
+              realPhotoCount: photos.length,
+              photosLoaded: true,
+            }
+          : a
+      );
+    } catch {
+      this.showToast('Failed to load album photos');
+    }
+  }
+
+  private async loadMultiEventPhotosLazy(multiAlbumId: string, eventId: string) {
+    if (!multiAlbumId || !eventId || !this.usingWorker) return;
+    const m = this.multiAlbums.find((x) => x.id === multiAlbumId);
+    const ev = m?.events?.find((e) => e.id === eventId);
+    if (ev?.photosLoaded) return;
+    try {
+      const photos = await fetchEventPhotosLazy(eventOwnerKey(multiAlbumId, eventId));
+      this.multiAlbums = this.multiAlbums.map((multi) =>
+        multi.id === multiAlbumId
+          ? {
+              ...multi,
+              events: (multi.events ?? []).map((e) =>
+                e.id === eventId
+                  ? {
+                      ...e,
+                      photos,
+                      realPhotoCount: photos.length,
+                      photosLoaded: true,
+                    }
+                  : e
+              ),
+            }
+          : multi
+      );
+    } catch {
+      this.showToast('Failed to load event photos');
     }
   }
 
@@ -964,27 +1094,51 @@ export class VaultApp extends LitElement {
   }
 
   private async handleSaveMultiAlbum(multiAlbum: MultiAlbum) {
-    const exists = this.multiAlbums.some((x) => x.id === multiAlbum.id);
+    let toSave = { ...multiAlbum };
+    if (this.usingWorker && toSave.posterBlob && !toSave.coverUrl) {
+      try {
+        const up = await uploadOptimizedCover(
+          toSave.posterBlob,
+          toSave.posterName || 'collection.jpg'
+        );
+        toSave = { ...toSave, coverKey: up.key ?? '', coverUrl: up.url ?? '' };
+      } catch {
+        // continue
+      }
+    }
+    const exists = this.multiAlbums.some((x) => x.id === toSave.id);
     const updatedList = exists
-      ? this.multiAlbums.map((x) => (x.id === multiAlbum.id ? multiAlbum : x))
-      : [multiAlbum, ...this.multiAlbums];
+      ? this.multiAlbums.map((x) => (x.id === toSave.id ? toSave : x))
+      : [toSave, ...this.multiAlbums];
     this.multiAlbums = [...updatedList].sort((a, b) => b.updatedAt - a.updatedAt);
-    await saveMultiAlbumApi(multiAlbum, this.multiAlbums);
-    this.showToast(`Saved "${multiAlbum.name}"`);
+    await saveMultiAlbumApi(toSave, this.multiAlbums);
+    this.showToast(`Saved "${toSave.name}"`);
   }
 
   private async handleSaveMultiEvent(multiAlbumId: string, event: MultiAlbumEvent) {
     const multi = this.multiAlbums.find((m) => m.id === multiAlbumId);
     if (!multi) return;
+    let toSave = { ...event };
+    if (this.usingWorker && toSave.posterBlob && !toSave.coverUrl) {
+      try {
+        const up = await uploadOptimizedCover(
+          toSave.posterBlob,
+          toSave.posterName || 'event.jpg'
+        );
+        toSave = { ...toSave, coverKey: up.key ?? '', coverUrl: up.url ?? '' };
+      } catch {
+        // continue
+      }
+    }
     const existing = multi.events ?? [];
-    const exists = existing.some((e) => e.id === event.id);
+    const exists = existing.some((e) => e.id === toSave.id);
     const nextEvents = exists
-      ? existing.map((e) => (e.id === event.id ? event : e))
-      : [event, ...existing];
+      ? existing.map((e) => (e.id === toSave.id ? toSave : e))
+      : [toSave, ...existing];
     const nextMulti: MultiAlbum = { ...multi, events: nextEvents, updatedAt: Date.now() };
     this.multiAlbums = this.multiAlbums.map((m) => (m.id === multiAlbumId ? nextMulti : m));
     await saveMultiAlbumApi(nextMulti, this.multiAlbums);
-    this.showToast(`Saved "${event.name}"`);
+    this.showToast(`Saved "${toSave.name}"`);
   }
 
   private applyPhotoThumbBatch(
@@ -1090,13 +1244,46 @@ export class VaultApp extends LitElement {
     const updatedAlbum: Album = {
       ...album,
       photos: [...(album.photos ?? []), ...newPhotos],
+      realPhotoCount: (album.realPhotoCount ?? album.photos?.length ?? 0) + newPhotos.length,
+      photosLoaded: true,
       updatedAt: now,
     };
     this.albums = this.albums.map((a) => (a.id === album.id ? updatedAlbum : a));
+
+    if (this.usingWorker) {
+      this.showToast(`Uploading ${newPhotos.length} photos to R2…`);
+      this.activeUploadJobs++;
+      void (async () => {
+        try {
+          const uploaded = await uploadPhotosToWorker(
+            albumOwnerKey(album.id),
+            album.id,
+            newPhotos
+          );
+          await saveAlbumApi(updatedAlbum);
+          const byId = new Map(uploaded.map((u) => [u.id, u]));
+          this.albums = this.albums.map((a) =>
+            a.id === album.id
+              ? {
+                  ...a,
+                  photos: (a.photos ?? []).map((p) => byId.get(p.id) ?? p),
+                }
+              : a
+          );
+          this.showToast(`Uploaded ${uploaded.length} photos`);
+        } catch {
+          this.showToast('Album photo upload failed');
+        } finally {
+          this.activeUploadJobs = Math.max(0, this.activeUploadJobs - 1);
+        }
+      })();
+      return;
+    }
+
     void this.runPhotoUploadPipeline(
       albumOwnerKey(album.id),
       newPhotos,
-      () => saveAlbum(updatedAlbum),
+      () => saveAlbumApi(updatedAlbum),
       (batch) => {
         const map = new Map(batch.map((b) => [b.id, b.thumbBlob]));
         this.albums = this.albums.map((a) =>
@@ -1120,6 +1307,8 @@ export class VaultApp extends LitElement {
     const nextEvent: MultiAlbumEvent = {
       ...event,
       photos: [...(event.photos ?? []), ...newPhotos],
+      realPhotoCount: (event.realPhotoCount ?? event.photos?.length ?? 0) + newPhotos.length,
+      photosLoaded: true,
       updatedAt: now,
     };
     const nextMulti: MultiAlbum = {
@@ -1128,10 +1317,45 @@ export class VaultApp extends LitElement {
       updatedAt: now,
     };
     this.multiAlbums = this.multiAlbums.map((m) => (m.id === multiAlbumId ? nextMulti : m));
+
+    if (this.usingWorker) {
+      this.showToast(`Uploading ${newPhotos.length} photos to R2…`);
+      this.activeUploadJobs++;
+      void (async () => {
+        try {
+          const uploaded = await uploadPhotosToWorker(
+            eventOwnerKey(multiAlbumId, event.id),
+            '',
+            newPhotos
+          );
+          await saveMultiAlbumApi(nextMulti, this.multiAlbums);
+          const byId = new Map(uploaded.map((u) => [u.id, u]));
+          this.multiAlbums = this.multiAlbums.map((m) =>
+            m.id === multiAlbumId
+              ? {
+                  ...m,
+                  events: (m.events ?? []).map((ev) =>
+                    ev.id === event.id
+                      ? { ...ev, photos: (ev.photos ?? []).map((p) => byId.get(p.id) ?? p) }
+                      : ev
+                  ),
+                }
+              : m
+          );
+          this.showToast(`Uploaded ${uploaded.length} photos`);
+        } catch {
+          this.showToast('Event photo upload failed');
+        } finally {
+          this.activeUploadJobs = Math.max(0, this.activeUploadJobs - 1);
+        }
+      })();
+      return;
+    }
+
     void this.runPhotoUploadPipeline(
       eventOwnerKey(multiAlbumId, event.id),
       newPhotos,
-      () => saveMultiAlbum(nextMulti),
+      () => saveMultiAlbumApi(nextMulti, this.multiAlbums),
       (batch) => {
         const map = new Map(batch.map((b) => [b.id, b.thumbBlob]));
         this.multiAlbums = this.multiAlbums.map((m) =>
@@ -1167,10 +1391,11 @@ export class VaultApp extends LitElement {
     const updatedAlbum: Album = {
       ...album,
       photos: (album.photos ?? []).filter((p) => p.id !== photo.id),
+      realPhotoCount: Math.max(0, (album.realPhotoCount ?? album.photos?.length ?? 1) - 1),
       updatedAt: Date.now(),
     };
     this.albums = this.albums.map((a) => (a.id === album.id ? updatedAlbum : a));
-    await Promise.all([deletePhotoById(photo.id), saveAlbum(updatedAlbum)]);
+    await Promise.all([deletePhotoApi(photo.id), saveAlbumApi(updatedAlbum)]);
     this.showToast('Photo removed');
   }
 
@@ -1184,6 +1409,7 @@ export class VaultApp extends LitElement {
     const nextEvent: MultiAlbumEvent = {
       ...event,
       photos: (event.photos ?? []).filter((p) => p.id !== photo.id),
+      realPhotoCount: Math.max(0, (event.realPhotoCount ?? event.photos?.length ?? 1) - 1),
       updatedAt: Date.now(),
     };
     const nextMulti: MultiAlbum = {
@@ -1192,7 +1418,7 @@ export class VaultApp extends LitElement {
       updatedAt: Date.now(),
     };
     this.multiAlbums = this.multiAlbums.map((m) => (m.id === multiAlbumId ? nextMulti : m));
-    await Promise.all([deletePhotoById(photo.id), saveMultiAlbum(nextMulti)]);
+    await Promise.all([deletePhotoApi(photo.id), saveMultiAlbumApi(nextMulti, this.multiAlbums)]);
     this.showToast('Photo removed');
   }
 
@@ -1634,6 +1860,8 @@ export class VaultApp extends LitElement {
             @delete-album-photo=${(
               e: CustomEvent<{ album: Album; photo: UploadedPhoto }>
             ) => void this.handleDeleteAlbumPhoto(e.detail.album, e.detail.photo)}
+            @request-load-album-photos=${(e: CustomEvent<{ albumId: string }>) =>
+              void this.loadAlbumPhotosLazy(e.detail.albumId)}
             @request-load-event-photos=${(e: CustomEvent<{ eventId: string }>) =>
               void this.loadEventPhotosLazy(e.detail.eventId)}
             @open-share-items=${(e: CustomEvent<{ title: string; items: MediaItem[] }>) =>
@@ -1748,6 +1976,9 @@ export class VaultApp extends LitElement {
                 e.detail.event,
                 e.detail.photo
               )}
+            @request-load-multi-event-photos=${(
+              e: CustomEvent<{ multiAlbumId: string; eventId: string }>
+            ) => void this.loadMultiEventPhotosLazy(e.detail.multiAlbumId, e.detail.eventId)}
             @request-load-event-photos=${(e: CustomEvent<{ eventId: string }>) =>
               void this.loadEventPhotosLazy(e.detail.eventId)}
             @open-share-items=${(e: CustomEvent<{ title: string; items: MediaItem[] }>) =>

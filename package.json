@@ -9,7 +9,9 @@
     "preview": "vite preview",
     "dev:worker": "wrangler dev",
     "db:init": "wrangler d1 execute zeno-db --remote --file=./migrations/0001_site2_init.sql",
-    "deploy": "npm run build && wrangler deploy"
+    "deploy": "npm run build && wrangler deploy",
+    "sync:zeno2": "powershell -ExecutionPolicy Bypass -File scripts/sync-to-zeno2.ps1",
+    "sync:watch": "powershell -ExecutionPolicy Bypass -File scripts/sync-to-zeno2.ps1 -Watch"
   },
   "dependencies": {
     "@material/web": "^2.5.0",

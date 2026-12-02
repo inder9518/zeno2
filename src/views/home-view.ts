@@ -315,7 +315,7 @@ export class VaultHomeView extends LitElement {
       0
     );
     const totalAlbumPhotos = visibleAlbums.reduce(
-      (sum, alb) => sum + (alb.photos?.length ?? 0),
+      (sum, alb) => sum + (alb.realPhotoCount ?? alb.photos?.length ?? 0),
       0
     );
     const totalMultiEvents = visibleMulti.reduce(

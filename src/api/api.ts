@@ -257,12 +257,36 @@ export async function fetchInitialVaultState(): Promise<{
       photos: [],
       photosLoaded: false,
     })),
-    albums,
-    multiAlbums: Array.isArray(multiRaw) ? multiRaw : [],
+    albums: albums.map((a) => ({
+      ...a,
+      photos: [],
+      photosLoaded: false,
+      realPhotoCount: a.realPhotoCount ?? 0,
+    })),
+    multiAlbums: (Array.isArray(multiRaw) ? multiRaw : []).map((m) => ({
+      ...m,
+      events: (m.events ?? []).map((ev) => ({
+        ...ev,
+        photos: [],
+        photosLoaded: false,
+        realPhotoCount: ev.realPhotoCount ?? 0,
+      })),
+    })),
     linkGalleries,
     about: { ...DEFAULT_ABOUT, ...aboutRaw },
     settings: mergedSettings,
   };
+}
+
+export async function fetchSyncVersion(): Promise<number> {
+  const hasWorker = await isWorkerBackendActive();
+  if (!hasWorker) return 0;
+  try {
+    const res = await fetchJsonNoStore<{ version?: number }>('/api/db/sync-version');
+    return Number(res.version ?? 0);
+  } catch {
+    return 0;
+  }
 }
 
 /**

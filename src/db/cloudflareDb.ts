@@ -18,6 +18,7 @@ export {
   getPublicLinkGalleryShareUrl,
   fetchInitialVaultState,
   fetchEventPhotosLazy,
+  fetchSyncVersion,
   fetchPhotoCountsReport,
   uploadOptimizedCover,
   uploadPhotosToWorker,

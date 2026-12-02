@@ -1,4 +1,4 @@
-import { LitElement, css, html, nothing } from 'lit';
+import { LitElement, PropertyValues, css, html, nothing } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
 import '@material/web/button/filled-tonal-button.js';
 import '@material/web/button/outlined-button.js';
@@ -279,6 +279,21 @@ export class VaultAlbumsView extends LitElement {
     this.photoGalleryEl?.openPicker();
   }
 
+  protected updated(changed: PropertyValues) {
+    if ((changed.has('albumId') || changed.has('albums')) && this.albumId) {
+      const alb = this.albums.find((a) => a.id === this.albumId);
+      if (alb && !alb.photosLoaded) {
+        this.dispatchEvent(
+          new CustomEvent('request-load-album-photos', {
+            detail: { albumId: alb.id },
+            bubbles: true,
+            composed: true,
+          })
+        );
+      }
+    }
+  }
+
   private navigate(albumId?: string) {
     const route = albumId
       ? { screen: 'album-detail' as const, albumId }
@@ -430,7 +445,7 @@ export class VaultAlbumsView extends LitElement {
         : html`
             <div class="album-grid">
               ${this.albums.map((alb) => {
-                const count = (alb.photos ?? []).length;
+                const count = alb.realPhotoCount ?? alb.photos?.length ?? 0;
                 const coverUrl = this.findCoverUrl(alb);
                 const selected = this.selectedIds.includes(alb.id);
                 const meta = [alb.eventDate, alb.location].filter(Boolean).join(' · ');
