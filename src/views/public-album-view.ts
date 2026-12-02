@@ -1,6 +1,7 @@
 import { LitElement, css, html, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import '../components/photo-gallery.ts';
+import '../components/about-showcase.ts';
 import {
   buildPublicSiteUrl,
   findCanonicalAlbum,
@@ -12,6 +13,7 @@ import {
 import { sharedStyles } from '../styles/shared.ts';
 import {
   Album,
+  DEFAULT_ABOUT,
   LinkGallery,
   MediaItem,
   MultiAlbum,
@@ -1838,42 +1840,19 @@ export class VaultPublicAlbumView extends LitElement {
   }
 
   private renderAboutTab(target: ResolvedPublicTarget) {
-    const studioName = this.about?.studio || this.studioSiteName;
     return html`
-      <div class="container main-content">
-        <div class="info-page-card">
-          <div class="info-cover"></div>
-          <div class="info-body">
-            <div class="about-avatar">
-              ${this.about?.avatarUrl
-                ? html`<img src=${resolvePhotoThumbSrc(this.photoRef(this.about.avatarUrl))} alt=${studioName} />`
-                : html`<span class="m3-icon" style="font-size:36px;">photo_camera</span>`}
-            </div>
-            <h2 style="margin:14px 0 4px;font-size:26px;font-weight:800;color:#0f172a;">
-              ${studioName}
-            </h2>
-            <div style="font-size:14px;font-weight:600;color:#4f46e5;">
-              ${this.about?.name || 'Lead Photographer'}${this.about?.city ? ` · ${this.about.city}` : ''}
-            </div>
-            ${this.about?.bio
-              ? html`<p style="margin:16px 0 0;font-size:15px;line-height:1.7;color:#475569;">${this.about.bio}</p>`
-              : html`
-                  <p style="margin:16px 0 0;font-size:15px;line-height:1.7;color:#475569;">
-                    Curating timeless weddings, celebrations, and high-resolution memories for "${target.title}".
-                  </p>
-                `}
+      <div class="container main-content" style="max-width:1040px;">
+        <vault-about-showcase .about=${this.about ?? DEFAULT_ABOUT}></vault-about-showcase>
 
-            <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:22px;">
-              <button type="button" class="btn-indigo" @click=${() => this.switchTab('gallery')}>
-                <span class="m3-icon" style="font-size:17px;">photo_library</span>
-                Back to Gallery
-              </button>
-              <button type="button" class="btn-light" @click=${() => this.switchTab('contact')}>
-                <span class="m3-icon" style="font-size:17px;">mail</span>
-                Contact Studio
-              </button>
-            </div>
-          </div>
+        <div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:center;">
+          <button type="button" class="btn-indigo" @click=${() => this.switchTab('gallery')}>
+            <span class="m3-icon" style="font-size:17px;">photo_library</span>
+            Back to ${target.title}
+          </button>
+          <button type="button" class="btn-light" @click=${() => this.switchTab('contact')}>
+            <span class="m3-icon" style="font-size:17px;">mail</span>
+            Contact Studio
+          </button>
         </div>
       </div>
     `;
@@ -2099,7 +2078,7 @@ export class VaultPublicAlbumView extends LitElement {
                 if (e.target === e.currentTarget) this.profileModalOpen = false;
               }}
             >
-              <div class="modal-card">
+              <div style="width:min(880px,100%);position:relative;max-height:90dvh;overflow-y:auto;">
                 <button
                   type="button"
                   class="modal-close-btn"
@@ -2108,53 +2087,7 @@ export class VaultPublicAlbumView extends LitElement {
                 >
                   <span class="m3-icon" style="font-size:18px;">close</span>
                 </button>
-
-                <div class="info-cover" style="height:120px;"></div>
-                <div style="padding:0 24px 26px;">
-                  <div class="about-avatar" style="width:76px;height:76px;margin-top:-42px;">
-                    ${this.about?.avatarUrl
-                      ? html`<img src=${resolvePhotoThumbSrc(this.photoRef(this.about.avatarUrl))} alt=${studioName} />`
-                      : html`<span class="m3-icon" style="font-size:32px;">photo_camera</span>`}
-                  </div>
-
-                  <h3 style="margin:12px 0 2px;font-size:21px;font-weight:800;color:#0f172a;">
-                    ${studioName}
-                  </h3>
-                  <div style="font-size:13.5px;font-weight:600;color:#4f46e5;">
-                    ${this.about?.name || 'Photographer'}${this.about?.city ? ` · ${this.about.city}` : ''}
-                  </div>
-
-                  ${this.about?.bio
-                    ? html`<p style="margin:12px 0 0;font-size:14px;line-height:1.65;color:#475569;">${this.about.bio}</p>`
-                    : nothing}
-
-                  <div class="badge-row" style="margin-top:16px;">
-                    ${this.about?.phone
-                      ? html`
-                          <a class="soft-badge indigo" style="text-decoration:none;" href="tel:${this.about.phone}">
-                            <span class="m3-icon" style="font-size:15px;">call</span>
-                            ${this.about.phone}
-                          </a>
-                        `
-                      : nothing}
-                    ${this.about?.email
-                      ? html`
-                          <a class="soft-badge purple" style="text-decoration:none;" href="mailto:${this.about.email}">
-                            <span class="m3-icon" style="font-size:15px;">mail</span>
-                            ${this.about.email}
-                          </a>
-                        `
-                      : nothing}
-                    ${this.about?.instagram
-                      ? html`
-                          <span class="soft-badge amber">
-                            <span class="m3-icon" style="font-size:15px;">alternate_email</span>
-                            ${this.about.instagram}
-                          </span>
-                        `
-                      : nothing}
-                  </div>
-                </div>
+                <vault-about-showcase .about=${this.about ?? DEFAULT_ABOUT}></vault-about-showcase>
               </div>
             </div>
           `

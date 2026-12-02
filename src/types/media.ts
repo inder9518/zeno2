@@ -122,6 +122,8 @@ export interface LinkGallery {
 export interface PhotographerAbout {
   name: string;
   studio: string;
+  tagline?: string;
+  badgeLabel?: string;
   bio: string;
   phone: string;
   email: string;
@@ -135,7 +137,9 @@ export interface PhotographerAbout {
 export const DEFAULT_ABOUT: PhotographerAbout = {
   name: 'Zeno Gallery Studio',
   studio: 'ZenoGallery Photography',
-  bio: 'Capturing timeless moments, weddings, events, and portraits in crisp detail.',
+  tagline: 'Event & Fine Art Photography',
+  badgeLabel: '',
+  bio: 'Capturing unforgettable events and timeless memories.',
   phone: '',
   email: '',
   city: '',

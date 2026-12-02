@@ -4,6 +4,7 @@ import '@material/web/button/filled-tonal-button.js';
 import '@material/web/button/outlined-button.js';
 import '@material/web/iconbutton/icon-button.js';
 import '@material/web/switch/switch.js';
+import '../components/about-showcase.ts';
 import {
   Album,
   AppSettings,
@@ -344,7 +345,16 @@ export class VaultAdminView extends LitElement {
         this.albHeroKey = res.key ?? '';
         this.albHeroUrl = res.url ?? previewUrl;
       } else if (target === 'avatar') {
-        const draft = { ...(this.aboutDraft ?? this.about), avatarKey: res.key ?? '', avatarUrl: previewUrl };
+        let avatarUrl = res.url ?? '';
+        if (!avatarUrl && res.optimizedBlob) {
+          avatarUrl = await new Promise<string>((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.onerror = () => resolve(previewUrl);
+            reader.readAsDataURL(res.optimizedBlob);
+          });
+        }
+        const draft = { ...(this.aboutDraft ?? this.about), avatarKey: res.key ?? '', avatarUrl };
         this.aboutDraft = draft;
       } else if (target === 'logo') {
         this.logoKeyDraft = res.key ?? '';
@@ -1015,15 +1025,166 @@ export class VaultAdminView extends LitElement {
         ${this.tab === 'profile'
           ? html`
               <div class="panel-card">
-                <div class="title-medium">Photographer Profile & Site Settings (site2_site_content)</div>
+                <div class="title-medium">Live About Us Preview (Public Album &amp; Gallery Page)</div>
+                <vault-about-showcase .about=${draftAbout}></vault-about-showcase>
+              </div>
+
+              <div class="panel-card">
+                <div class="title-medium">Edit About Us Page &amp; Studio Settings (site2_site_content)</div>
                 <div class="form-grid">
-                  <input
-                    class="neu-input"
-                    placeholder="Site Brand Title"
-                    .value=${siteName}
-                    @input=${(e: Event) =>
-                      (this.siteNameDraft = (e.target as HTMLInputElement).value)}
-                  />
+                  <div>
+                    <div class="body-small" style="margin-bottom:4px;color:var(--md-sys-color-on-surface-variant);">
+                      Top Category Pill (e.g. Event &amp; Fine Art Photography)
+                    </div>
+                    <input
+                      class="neu-input"
+                      placeholder="Event & Fine Art Photography"
+                      .value=${draftAbout.tagline ?? ''}
+                      @input=${(e: Event) =>
+                        (this.aboutDraft = {
+                          ...draftAbout,
+                          tagline: (e.target as HTMLInputElement).value,
+                        })}
+                    />
+                  </div>
+                  <div>
+                    <div class="body-small" style="margin-bottom:4px;color:var(--md-sys-color-on-surface-variant);">
+                      Display Heading Name (e.g. Inderjeet Rao)
+                    </div>
+                    <input
+                      class="neu-input"
+                      placeholder="Photographer / Display Name"
+                      .value=${draftAbout.name}
+                      @input=${(e: Event) =>
+                        (this.aboutDraft = {
+                          ...draftAbout,
+                          name: (e.target as HTMLInputElement).value,
+                        })}
+                    />
+                  </div>
+                  <div>
+                    <div class="body-small" style="margin-bottom:4px;color:var(--md-sys-color-on-surface-variant);">
+                      Portrait Corner Badge Text (optional, defaults to Name)
+                    </div>
+                    <input
+                      class="neu-input"
+                      placeholder="Portrait pill badge text"
+                      .value=${draftAbout.badgeLabel ?? ''}
+                      @input=${(e: Event) =>
+                        (this.aboutDraft = {
+                          ...draftAbout,
+                          badgeLabel: (e.target as HTMLInputElement).value,
+                        })}
+                    />
+                  </div>
+                  <div>
+                    <div class="body-small" style="margin-bottom:4px;color:var(--md-sys-color-on-surface-variant);">
+                      Studio Name
+                    </div>
+                    <input
+                      class="neu-input"
+                      placeholder="Studio Name"
+                      .value=${draftAbout.studio}
+                      @input=${(e: Event) =>
+                        (this.aboutDraft = {
+                          ...draftAbout,
+                          studio: (e.target as HTMLInputElement).value,
+                        })}
+                    />
+                  </div>
+                  <div>
+                    <div class="body-small" style="margin-bottom:4px;color:var(--md-sys-color-on-surface-variant);">
+                      City / Location Pill (e.g. Gurugram)
+                    </div>
+                    <input
+                      class="neu-input"
+                      placeholder="City"
+                      .value=${draftAbout.city}
+                      @input=${(e: Event) =>
+                        (this.aboutDraft = {
+                          ...draftAbout,
+                          city: (e.target as HTMLInputElement).value,
+                        })}
+                    />
+                  </div>
+                  <div>
+                    <div class="body-small" style="margin-bottom:4px;color:var(--md-sys-color-on-surface-variant);">
+                      Email Pill
+                    </div>
+                    <input
+                      class="neu-input"
+                      placeholder="Email"
+                      .value=${draftAbout.email}
+                      @input=${(e: Event) =>
+                        (this.aboutDraft = {
+                          ...draftAbout,
+                          email: (e.target as HTMLInputElement).value,
+                        })}
+                    />
+                  </div>
+                  <div>
+                    <div class="body-small" style="margin-bottom:4px;color:var(--md-sys-color-on-surface-variant);">
+                      Instagram Handle / Pill Label (e.g. zenogallery.in)
+                    </div>
+                    <input
+                      class="neu-input"
+                      placeholder="Instagram handle or domain label"
+                      .value=${draftAbout.instagram ?? ''}
+                      @input=${(e: Event) =>
+                        (this.aboutDraft = {
+                          ...draftAbout,
+                          instagram: (e.target as HTMLInputElement).value,
+                        })}
+                    />
+                  </div>
+                  <div>
+                    <div class="body-small" style="margin-bottom:4px;color:var(--md-sys-color-on-surface-variant);">
+                      External Website / Instagram URL (optional)
+                    </div>
+                    <input
+                      class="neu-input"
+                      placeholder="https://zenogallery.in"
+                      .value=${draftAbout.website ?? ''}
+                      @input=${(e: Event) =>
+                        (this.aboutDraft = {
+                          ...draftAbout,
+                          website: (e.target as HTMLInputElement).value,
+                        })}
+                    />
+                  </div>
+                  <div>
+                    <div class="body-small" style="margin-bottom:4px;color:var(--md-sys-color-on-surface-variant);">
+                      Phone Number
+                    </div>
+                    <input
+                      class="neu-input"
+                      placeholder="Phone"
+                      .value=${draftAbout.phone}
+                      @input=${(e: Event) =>
+                        (this.aboutDraft = {
+                          ...draftAbout,
+                          phone: (e.target as HTMLInputElement).value,
+                        })}
+                    />
+                  </div>
+                  <div>
+                    <div class="body-small" style="margin-bottom:4px;color:var(--md-sys-color-on-surface-variant);">
+                      Site Brand Title
+                    </div>
+                    <input
+                      class="neu-input"
+                      placeholder="Site Brand Title"
+                      .value=${siteName}
+                      @input=${(e: Event) =>
+                        (this.siteNameDraft = (e.target as HTMLInputElement).value)}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <div class="body-small" style="margin-bottom:4px;color:var(--md-sys-color-on-surface-variant);">
+                    Public Share Base URL
+                  </div>
                   <input
                     class="neu-input"
                     placeholder="Public Share Base URL (https://sync.zenogallery.in)"
@@ -1031,72 +1192,29 @@ export class VaultAdminView extends LitElement {
                     @input=${(e: Event) =>
                       (this.publicUrlDraft = (e.target as HTMLInputElement).value)}
                   />
-                  <input
-                    class="neu-input"
-                    placeholder="Studio Name"
-                    .value=${draftAbout.studio}
-                    @input=${(e: Event) =>
-                      (this.aboutDraft = {
-                        ...draftAbout,
-                        studio: (e.target as HTMLInputElement).value,
-                      })}
-                  />
-                  <input
-                    class="neu-input"
-                    placeholder="Photographer Name"
-                    .value=${draftAbout.name}
-                    @input=${(e: Event) =>
-                      (this.aboutDraft = {
-                        ...draftAbout,
-                        name: (e.target as HTMLInputElement).value,
-                      })}
-                  />
-                  <input
-                    class="neu-input"
-                    placeholder="City"
-                    .value=${draftAbout.city}
-                    @input=${(e: Event) =>
-                      (this.aboutDraft = {
-                        ...draftAbout,
-                        city: (e.target as HTMLInputElement).value,
-                      })}
-                  />
-                  <input
-                    class="neu-input"
-                    placeholder="Phone"
-                    .value=${draftAbout.phone}
-                    @input=${(e: Event) =>
-                      (this.aboutDraft = {
-                        ...draftAbout,
-                        phone: (e.target as HTMLInputElement).value,
-                      })}
-                  />
-                  <input
-                    class="neu-input"
-                    placeholder="Email"
-                    .value=${draftAbout.email}
-                    @input=${(e: Event) =>
-                      (this.aboutDraft = {
-                        ...draftAbout,
-                        email: (e.target as HTMLInputElement).value,
-                      })}
-                  />
                 </div>
-                <textarea
-                  class="neu-textarea"
-                  rows="3"
-                  placeholder="Bio"
-                  .value=${draftAbout.bio}
-                  @input=${(e: Event) =>
-                    (this.aboutDraft = {
-                      ...draftAbout,
-                      bio: (e.target as HTMLTextAreaElement).value,
-                    })}
-                ></textarea>
+
+                <div>
+                  <div class="body-small" style="margin-bottom:4px;color:var(--md-sys-color-on-surface-variant);">
+                    About Us Tagline / Bio Paragraph
+                  </div>
+                  <textarea
+                    class="neu-textarea"
+                    rows="3"
+                    placeholder="Capturing unforgettable events and timeless memories."
+                    .value=${draftAbout.bio}
+                    @input=${(e: Event) =>
+                      (this.aboutDraft = {
+                        ...draftAbout,
+                        bio: (e.target as HTMLTextAreaElement).value,
+                      })}
+                  ></textarea>
+                </div>
+
                 <div class="actions-wrap">
                   <label class="tab-pill" style="cursor:pointer;">
                     <span class="m3-icon" style="font-size:16px;">face</span>
-                    Profile Photo (R2)
+                    ${draftAbout.avatarUrl ? 'Change Portrait Photo (R2)' : 'Upload Portrait Photo (R2)'}
                     <input
                       type="file"
                       accept="image/*"
@@ -1104,6 +1222,24 @@ export class VaultAdminView extends LitElement {
                       @change=${(e: Event) => void this.handleOptimizeCoverPick(e, 'avatar')}
                     />
                   </label>
+                  ${draftAbout.avatarUrl
+                    ? html`
+                        <button
+                          type="button"
+                          class="tab-pill"
+                          style="color:var(--md-sys-color-error);"
+                          @click=${() =>
+                            (this.aboutDraft = {
+                              ...draftAbout,
+                              avatarKey: '',
+                              avatarUrl: '',
+                            })}
+                        >
+                          <span class="m3-icon" style="font-size:16px;">delete</span>
+                          Remove Photo
+                        </button>
+                      `
+                    : nothing}
                   <label class="tab-pill" style="cursor:pointer;">
                     <span class="m3-icon" style="font-size:16px;">branding_watermark</span>
                     Logo (R2)
@@ -1116,9 +1252,17 @@ export class VaultAdminView extends LitElement {
                   </label>
                   <md-filled-tonal-button
                     @click=${() => {
+                      const cleanAbout: PhotographerAbout = {
+                        ...draftAbout,
+                        tagline: draftAbout.tagline?.trim() ?? '',
+                        badgeLabel: draftAbout.badgeLabel?.trim() ?? '',
+                        instagram: draftAbout.instagram?.trim() ?? '',
+                        website: draftAbout.website?.trim() ?? '',
+                      };
+                      this.aboutDraft = undefined;
                       this.dispatchEvent(
                         new CustomEvent('admin-save-about', {
-                          detail: { about: draftAbout },
+                          detail: { about: cleanAbout },
                           bubbles: true,
                           composed: true,
                         })
@@ -1142,7 +1286,7 @@ export class VaultAdminView extends LitElement {
                       );
                     }}
                   >
-                    Save Profile & Site
+                    Save Profile &amp; Site
                   </md-filled-tonal-button>
                 </div>
               </div>
